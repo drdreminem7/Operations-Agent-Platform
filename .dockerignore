@@ -1,0 +1,15 @@
+.git
+.github
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.uv-cache
+.venv
+__pycache__
+*.pyc
+.coverage
+.DS_Store
+.env
+docs
+tests
+production-ai-operations-agent-platform-plan.md
