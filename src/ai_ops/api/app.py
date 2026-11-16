@@ -1,5 +1,3 @@
-"""FastAPI application factory and ASGI entry point."""
-
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Protocol
@@ -8,13 +6,16 @@ from fastapi import FastAPI
 
 from ai_ops import __version__
 from ai_ops.api.routes.health import router as health_router
+from ai_ops.api.routes.incidents import router as incidents_router
+from ai_ops.api.routes.runs import router as runs_router
+from ai_ops.api.routes.tools import router as tools_router
 from ai_ops.config import Settings, get_settings
+from ai_ops.models.providers import ModelProviders
 from ai_ops.persistence.database import Database
+from ai_ops.tools.bootstrap import build_tool_executor
 
 
 class ApplicationDatabase(Protocol):
-    """Database lifecycle used by the application factory."""
-
     async def check_connection(self) -> None:
         """Raise if the database is unavailable."""
 
@@ -25,9 +26,8 @@ class ApplicationDatabase(Protocol):
 def create_app(
     settings: Settings | None = None,
     database: ApplicationDatabase | None = None,
+    model_providers: ModelProviders | None = None,
 ) -> FastAPI:
-    """Create an application with injectable process-level dependencies."""
-
     resolved_settings = settings or get_settings()
     resolved_database = database or Database(resolved_settings.database_url)
 
@@ -43,7 +43,14 @@ def create_app(
         lifespan=lifespan,
     )
     application.state.database = resolved_database
+    application.state.tool_executor = build_tool_executor()
+    application.state.model_providers = model_providers or ModelProviders(
+        resolved_settings
+    )
     application.include_router(health_router)
+    application.include_router(incidents_router)
+    application.include_router(tools_router)
+    application.include_router(runs_router)
     return application
 
 

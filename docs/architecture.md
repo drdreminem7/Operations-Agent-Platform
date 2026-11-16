@@ -27,8 +27,22 @@ Agent runtime         Approval records
    +---- PostgreSQL persistence
 ```
 
-Only the API and PostgreSQL connection are implemented in the engineering
-baseline. The remaining components are introduced in dependency order.
+The API, PostgreSQL connection, incident repository, incident CRUD, tool registry,
+executor, read-only simulator tools, and deterministic run coordination are
+implemented. Runs, steps, pending decisions, and tool outcomes are persisted.
+Milestone 5 adds a model-provider boundary and optional OpenAI decisions with
+persisted model-call history. The full policy engine and approvals are later
+milestones. Provider/model selection is frozen on each run.
+
+Incident requests follow this path:
+
+```text
+HTTP request -> Pydantic validation -> route -> repository -> SQLAlchemy -> PostgreSQL
+```
+
+The route commits each write before responding. A request-scoped session closes
+after the response is prepared. See [database.md](database.md) for schema,
+transaction, index, pagination, and integration-test details.
 
 ## Trust boundaries
 
@@ -42,17 +56,12 @@ baseline. The remaining components are introduced in dependency order.
 ## Initial state machine
 
 ```text
-NEW -> TRIAGE -> GATHER_CONTEXT -> PLAN -> ACTION_SELECTED
-                                      |          |
-                                      |          +-> AWAITING_APPROVAL
-                                      |                       |
-                                      |                       v
-                                      +-----------------> EXECUTING
-                                                              |
-                                                              v
-                                                           VERIFY
-                                                         /        \
-                                                 RESOLVED          GATHER_CONTEXT
+NEW -> TRIAGE -> GATHER_CONTEXT -> PLAN -> ACTION_SELECTED -> EXECUTING -> VERIFY
+                    ^                                                    |
+                    |____________________________________________________|
+
+VERIFY -> RESOLVED after healthy evidence
+PLAN -> ESCALATED when remediation needs operator review
 
 Any active investigation may terminate as FAILED or ESCALATED.
 ```
@@ -62,11 +71,16 @@ cannot create states or transition a run directly.
 
 ## Initial tools
 
-The first simulator-backed, read-only tools will be:
+The simulator-backed, read-only tools are:
 
 1. `get_service_health`
 2. `search_logs`
 3. `get_recent_deployments`
+
+Requests follow registry lookup, typed validation, a READ-only guard, timed
+execution, output validation, and execution-record persistence. Discovery is
+available at `GET /tools`, invocation at `POST /tools/{name}/execute`, and saved
+results at `GET /tool-executions/{id}`. See [tools.md](tools.md).
 
 The first side-effect tools will be `restart_service` and
 `rollback_deployment`. Both require approval.
@@ -77,6 +91,11 @@ PostgreSQL is the source of truth. The planned core records are incidents,
 agent runs, run steps, model calls, tool executions, approval requests, and
 audit events. State transitions and side effects must be inspectable after a
 run ends.
+
+The current tables are `incidents`, `agent_runs`, `run_steps`, and `tool_executions`.
+Migration 0004 also adds `model_calls`, linked to the planning run and step.
+Runtime executions link to their run and step; direct operator tool requests have
+null links. See [runtime.md](runtime.md) and [failure-model.md](failure-model.md).
 
 ## Initial failure model
 

@@ -1,5 +1,3 @@
-"""Alembic environment using the application's async database settings."""
-
 from asyncio import run
 from logging.config import fileConfig
 
@@ -9,19 +7,18 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from ai_ops.config import get_settings
+from ai_ops.persistence.models import Base
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
-target_metadata = None
+config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
-    """Run migrations without creating a database connection."""
-
     context.configure(
         url=config.get_main_option("sqlalchemy.url"),
         target_metadata=target_metadata,
@@ -34,8 +31,6 @@ def run_migrations_offline() -> None:
 
 
 def run_sync_migrations(connection: Connection) -> None:
-    """Configure Alembic on the synchronous side of an async connection."""
-
     context.configure(connection=connection, target_metadata=target_metadata)
 
     with context.begin_transaction():
@@ -43,8 +38,6 @@ def run_sync_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    """Create an async engine and run migrations."""
-
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
@@ -58,8 +51,6 @@ async def run_async_migrations() -> None:
 
 
 def run_migrations_online() -> None:
-    """Run migrations using an async database connection."""
-
     run(run_async_migrations())
 
 

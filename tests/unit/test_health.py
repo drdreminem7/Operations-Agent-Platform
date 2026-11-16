@@ -1,13 +1,9 @@
-"""Tests for liveness and readiness behavior."""
-
 from httpx import ASGITransport, AsyncClient
 
 from ai_ops.api.app import create_app
 
 
 class HealthyDatabase:
-    """Database test double that accepts readiness checks."""
-
     async def check_connection(self) -> None:
         return None
 
@@ -16,8 +12,6 @@ class HealthyDatabase:
 
 
 class UnavailableDatabase:
-    """Database test double that simulates an outage."""
-
     async def check_connection(self) -> None:
         raise ConnectionError("database unavailable")
 
