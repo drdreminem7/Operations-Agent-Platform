@@ -11,7 +11,7 @@ class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     max_steps: int = Field(default=30, ge=1, le=100, strict=True)
-    model_provider: Literal["mock", "openai"] | None = None
+    model_provider: Literal["mock", "openai", "ollama"] | None = None
 
 
 class RunAdvance(BaseModel):

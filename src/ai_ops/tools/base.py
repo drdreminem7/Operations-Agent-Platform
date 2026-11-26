@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ai_ops.domain.policy import PolicyDecision
+
 
 class PermissionLevel(StrEnum):
     READ = "READ"
@@ -35,6 +37,10 @@ class ToolErrorCode(StrEnum):
     INVALID_OUTPUT = "INVALID_OUTPUT"
     INTERNAL_ERROR = "INTERNAL_ERROR"
     SERVICE_NOT_FOUND = "SERVICE_NOT_FOUND"
+    DEPLOYMENT_NOT_FOUND = "DEPLOYMENT_NOT_FOUND"
+    APPROVAL_EXPIRED = "APPROVAL_EXPIRED"
+    APPROVAL_MISMATCH = "APPROVAL_MISMATCH"
+    APPROVAL_STALE = "APPROVAL_STALE"
 
 
 class ToolFailure(BaseModel):
@@ -48,6 +54,7 @@ class ToolResult(BaseModel):
     status: Literal["SUCCEEDED", "FAILED"]
     output: dict[str, object] | None = None
     error: ToolFailure | None = None
+    policy_decision: PolicyDecision | None = None
     started_at: datetime
     finished_at: datetime
     duration_ms: float
@@ -67,6 +74,9 @@ class Tool(ABC):
 
     def validate_input(self, arguments: dict[str, object]) -> BaseModel:
         return self.input_model.model_validate(arguments)
+
+    def approval_version(self, arguments: BaseModel) -> str | None:
+        return None
 
     @abstractmethod
     async def execute(self, arguments: BaseModel) -> object:

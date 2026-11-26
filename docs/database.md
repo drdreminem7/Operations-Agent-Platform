@@ -45,7 +45,7 @@ future improvement if those problems matter.
 
 ## Migrations and testing
 
-Run `uv run alembic upgrade head` to apply migrations through `0004`. Docker Compose runs
+Run `uv run alembic upgrade head` to apply migrations through `0005`. Docker Compose runs
 it before the API starts. `uv run alembic check` detects model/schema drift.
 The integration suite also verifies downgrade and upgrade on an isolated
 database. Never downgrade a database containing incident data you need.
@@ -108,3 +108,11 @@ decision/error JSONB, optional reported token counts, latency, and creation time
 One call belongs to each planning transition; its step ID is unique. Calls sort
 by creation time and UUID for inspection. No credentials or raw HTTP error bodies
 are stored. See [models.md](models.md).
+
+## Approval requests
+
+Migration `0005` adds `approval_requests` and permits `AWAITING_APPROVAL` on
+agent runs. Each approval links to the run and the requesting step, with a
+unique partial index covering `PENDING` and `APPROVED` per run. The request
+stores the action hash, original tool arguments, simulator revision, and
+timestamps. The run row serializes updates to both run state and approval state.

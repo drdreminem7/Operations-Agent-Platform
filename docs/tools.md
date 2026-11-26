@@ -11,13 +11,13 @@ execution; the executor validates the output after execution.
 resolves a tool by name, and publishes JSON schemas for discovery. Request input
 cannot register a tool or modify its permission metadata.
 
-`tools/executor.py` owns invocation: lookup, input validation, read-only guard,
+`tools/executor.py` owns invocation: lookup, input validation, policy checks,
 timeout, execution, and output validation. It records wall-clock timestamps and
 uses a monotonic clock for duration. Unexpected exceptions return a generic
 message, without the exception text. External task cancellation propagates.
 
-`tools/bootstrap.py` assembles the three tools with one simulator per application
-instance. The API uses this same executor that the future agent runtime will use.
+`tools/bootstrap.py` assembles five tools with one simulator per application
+instance. The direct API and the runtime share the executor.
 
 ## Current tools
 
@@ -26,11 +26,12 @@ instance. The API uses this same executor that the future agent runtime will use
 | `get_service_health` | `service_name` | None | Status, instances, error rate, p95 latency, CPU, memory, observation time |
 | `search_logs` | `service_name`, `start_time`, `end_time` | `query` (empty), `limit` (50) | Entries, returned count, truncated flag |
 | `get_recent_deployments` | `service_name` | `limit` (5) | Deployments, newest first |
+| `restart_service` | `service_name` | None | Simulator restart count |
+| `rollback_deployment` | `service_name`, `target_version` | None | Active simulator version after an approved run step |
 
-All tools require READ permission, declare no side effects, and have a two-second
-execution timeout. They declare read-only idempotency and retry eligibility, but
-the executor deliberately performs exactly one attempt. Retry implementation is
-deferred to the reliability milestone.
+The three evidence tools require READ permission and declare read-only
+idempotency. All five tools have a two-second execution timeout. Each execution
+has a single attempt. See [policy.md](policy.md) for simulator write permissions.
 
 Log queries use case-insensitive literal message substring matching, not regex
 or SQL. Start/end times must include timezone information and form a valid range.
@@ -49,13 +50,12 @@ The fixed scenario is observed at `2026-11-12T08:10:00Z`. It contains:
 Checkout deployment v42 occurred at 07:52 UTC. Checkout logs contain database
 query timeouts at 08:02 and 08:05 UTC, after a normal observation at 07:55 UTC.
 The previous deployment is v41. Read evidence supports investigating the recent
-deployment; the system does not yet choose a root cause or perform remediation.
+deployment and can support an operator review recommendation.
 
-Snapshots are immutable Pydantic records with tuple collections. Reading does
-not change them. Tool execution IDs and timing vary, but evidence is identical
-between calls and application restarts. Creating or changing an incident does
-not currently change the simulator. The seed script only populates incident
-records, independently of this scenario.
+Snapshots are immutable Pydantic records with tuple collections. Authorized
+simulator writes replace a snapshot within the API process. A process restart
+restores the initial fixture. Incident creation and the seed script populate
+database records independently of the simulator.
 
 ## HTTP workflow
 
@@ -66,7 +66,7 @@ GET /tools
 POST /tools/{tool_name}/execute
   -> request-envelope validation
   -> executor lookup and argument validation
-  -> read-only guard
+  -> deterministic policy check
   -> timeout-bounded simulator call
   -> output validation or structured failure
   -> transaction inserts execution record
@@ -84,13 +84,14 @@ create records. Failures handled by the executor are recorded, including unknown
 tools, invalid arguments, denied permissions, timeouts, and malformed outputs.
 
 Every execution response contains execution ID, tool name, status, output or
-error, timestamps, and duration. The Location header identifies the saved result.
+error, timestamps, duration, and a policy decision when one was reached.
+The Location header identifies the saved result.
 Input arguments are also retained in PostgreSQL for audit. They are untrusted
 data and must not contain credentials. There is no execution-list endpoint yet.
 
 | Failure code | HTTP status |
 | --- | --- |
-| `UNKNOWN_TOOL` / `SERVICE_NOT_FOUND` | 404 |
+| `UNKNOWN_TOOL` / `SERVICE_NOT_FOUND` / `DEPLOYMENT_NOT_FOUND` | 404 |
 | `INVALID_ARGUMENTS` | 422 |
 | `PERMISSION_DENIED` | 403 |
 | `TIMEOUT` | 504 |
@@ -105,15 +106,12 @@ runtime tools link to their run and transition, while direct tool requests keep
 null links. The runtime reuses this executor without HTTP requests to itself.
 
 For direct tool requests, the transaction begins after execution, so a database
-connection is not held during a tool call. The deterministic runtime holds a
-transaction and run lock during its short read, then saves the transition and
+connection is not held during a tool call. The runtime holds a
+transaction and run lock during its tool call, then saves the transition and
 tool record together. If persistence fails, the API must not report success.
 A crash or cancellation between execution and commit can leave an unrecorded
-read. This milestone does not promise durable invocation or automatic resume.
-Side-effecting tools cannot execute through the current guard.
-
-The guard is a minimal READ-only restriction, not the actor/context-aware policy
-engine or approval system planned for later milestones. Timeouts are cooperative
+invocation. Any enabled simulator write lives in process memory and cannot be
+reversed by rolling back the database transaction. Timeouts are cooperative
 async cancellation; blocking Python or uncooperative tools need a stronger
 execution boundary before they can be supported. Only bundled application tools
 are registered. There is no arbitrary code, shell, or infrastructure access.

@@ -1,6 +1,7 @@
 from ai_ops.config import Settings
 from ai_ops.models.base import ModelErrorCode, ModelProvider, ModelProviderError
 from ai_ops.models.mock import MockModelProvider
+from ai_ops.models.ollama import OllamaModelProvider
 from ai_ops.models.openai import OpenAIModelProvider
 
 
@@ -11,6 +12,10 @@ class ModelProviders:
     def get(self, name: str) -> ModelProvider:
         if name == "mock":
             return MockModelProvider()
+        if name == "ollama":
+            return OllamaModelProvider(
+                str(self.settings.ollama_base_url), self.settings.model_timeout_seconds
+            )
         if (
             name == "openai"
             and self.settings.openai_api_key is not None

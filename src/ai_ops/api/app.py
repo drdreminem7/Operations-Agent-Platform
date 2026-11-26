@@ -5,6 +5,7 @@ from typing import Protocol
 from fastapi import FastAPI
 
 from ai_ops import __version__
+from ai_ops.api.routes.approvals import router as approvals_router
 from ai_ops.api.routes.health import router as health_router
 from ai_ops.api.routes.incidents import router as incidents_router
 from ai_ops.api.routes.runs import router as runs_router
@@ -43,7 +44,9 @@ def create_app(
         lifespan=lifespan,
     )
     application.state.database = resolved_database
-    application.state.tool_executor = build_tool_executor()
+    application.state.tool_executor = build_tool_executor(
+        allow_low_risk_writes=resolved_settings.allow_low_risk_writes
+    )
     application.state.model_providers = model_providers or ModelProviders(
         resolved_settings
     )
@@ -51,6 +54,7 @@ def create_app(
     application.include_router(incidents_router)
     application.include_router(tools_router)
     application.include_router(runs_router)
+    application.include_router(approvals_router)
     return application
 
 

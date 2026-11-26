@@ -48,7 +48,7 @@ async def advance(client: AsyncClient, run: dict[str, object]) -> dict[str, obje
 
 async def finish(client: AsyncClient, run: dict[str, object]) -> dict[str, object]:
     for _ in range(100):
-        if run["status"] != "ACTIVE":
+        if run["status"] != "ACTIVE" or run["current_state"] == "AWAITING_APPROVAL":
             return run
         run = await advance(client, run)
     pytest.fail("Run did not terminate within its allowed budget")
@@ -58,9 +58,9 @@ async def test_degraded_run_has_reconstructable_history_and_linked_tool_records(
     client: AsyncClient, database_url: str
 ) -> None:
     run = await finish(client, await create_run(client))
-    assert run["current_state"] == "ESCALATED"
-    assert "v42" in str(run["summary"])
-    assert run["finished_at"] is not None
+    assert run["current_state"] == "AWAITING_APPROVAL"
+    assert "v42" in str(run["pending_decision"])
+    assert run["finished_at"] is None
     steps = (await client.get(f"/runs/{run['id']}/steps")).json()
     assert len(steps) == int(str(run["sequence_number"])) + 1
     assert [item["sequence_number"] for item in steps] == list(range(len(steps)))
@@ -149,8 +149,8 @@ async def test_pending_action_survives_new_application_and_incident_edits(
             updated = await advance(fresh, stored)
             assert updated["current_state"] == "VERIFY"
             final = await finish(fresh, updated)
-            assert final["status"] == "ESCALATED"
-            assert "v42" in str(final["summary"])
+            assert final["current_state"] == "AWAITING_APPROVAL"
+            assert "v42" in str(final["pending_decision"])
 
 
 @pytest.mark.parametrize("initial_sequence", [0, 5])

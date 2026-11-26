@@ -28,11 +28,15 @@ Agent runtime         Approval records
 ```
 
 The API, PostgreSQL connection, incident repository, incident CRUD, tool registry,
-executor, read-only simulator tools, and deterministic run coordination are
+executor, simulator tools, and deterministic run coordination are
 implemented. Runs, steps, pending decisions, and tool outcomes are persisted.
 Milestone 5 adds a model-provider boundary and optional OpenAI decisions with
-persisted model-call history. The full policy engine and approvals are later
-milestones. Provider/model selection is frozen on each run.
+persisted model-call history. Milestone 6 adds the deterministic policy engine,
+simulator write implementations, and optional local Ollama decisions. Provider
+and model selection are frozen on each run. Milestone 7 persists action-specific
+approval requests and lets operators approve or deny them before execution.
+Milestone 8 verifies simulator recovery with a fresh health read, then commits
+the evidence and resolves the matching incident with the run.
 
 Incident requests follow this path:
 
@@ -62,6 +66,8 @@ NEW -> TRIAGE -> GATHER_CONTEXT -> PLAN -> ACTION_SELECTED -> EXECUTING -> VERIF
 
 VERIFY -> RESOLVED after healthy evidence
 PLAN -> ESCALATED when remediation needs operator review
+PLAN -> AWAITING_APPROVAL -> ACTION_SELECTED after operator approval
+AWAITING_APPROVAL -> ESCALATED after denial or expiry
 
 Any active investigation may terminate as FAILED or ESCALATED.
 ```
@@ -77,13 +83,14 @@ The simulator-backed, read-only tools are:
 2. `search_logs`
 3. `get_recent_deployments`
 
-Requests follow registry lookup, typed validation, a READ-only guard, timed
+Requests follow registry lookup, typed validation, policy evaluation, timed
 execution, output validation, and execution-record persistence. Discovery is
 available at `GET /tools`, invocation at `POST /tools/{name}/execute`, and saved
 results at `GET /tool-executions/{id}`. See [tools.md](tools.md).
 
-The first side-effect tools will be `restart_service` and
-`rollback_deployment`. Both require approval.
+`restart_service` is disabled unless low-risk simulator writes are enabled.
+`rollback_deployment` requires a current approval tied to the exact run and
+action. See [policy.md](policy.md) and [approvals.md](approvals.md).
 
 ## Persistence
 
@@ -94,6 +101,7 @@ run ends.
 
 The current tables are `incidents`, `agent_runs`, `run_steps`, and `tool_executions`.
 Migration 0004 also adds `model_calls`, linked to the planning run and step.
+Migration 0005 adds `approval_requests`.
 Runtime executions link to their run and step; direct operator tool requests have
 null links. See [runtime.md](runtime.md) and [failure-model.md](failure-model.md).
 

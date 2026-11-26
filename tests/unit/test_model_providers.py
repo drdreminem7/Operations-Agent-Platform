@@ -15,6 +15,7 @@ from ai_ops.models.base import (
     ModelRequest,
     ModelResponse,
 )
+from ai_ops.models.ollama import OllamaModelProvider
 from ai_ops.models.openai import OpenAIModelProvider
 from ai_ops.models.service import build_request, generate_decision
 from ai_ops.tools.base import PermissionLevel, Tool, ToolMetadata
@@ -96,7 +97,14 @@ async def test_openai_request_and_token_usage_are_normalized() -> None:
         data = json.loads(payload["input"])
         assert data["incident"]["service"] == "checkout-api"
         assert data["current_state"] == "PLAN"
-        assert len(data["available_tools"]) == 3
+        assert set(
+            schema["metadata"]["name"] for schema in data["available_tools"]
+        ) == {
+            "get_service_health",
+            "get_recent_deployments",
+            "search_logs",
+            "rollback_deployment",
+        }
         return httpx.Response(200, json=envelope())
 
     provider = OpenAIModelProvider(
@@ -114,6 +122,53 @@ async def test_openai_request_and_token_usage_are_normalized() -> None:
     assert result.usage.reasoning_tokens == 10
     assert result.latency_ms >= 0
     assert "test-secret" not in result.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("done_reason", "expected"), [("stop", None), ("length", "INCOMPLETE")]
+)
+async def test_ollama_structured_chat_uses_same_decision_boundary(
+    done_reason: str, expected: str | None
+) -> None:
+    model_input = model_request().model_copy(update={"model_name": "qwen3:4b"})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://localhost:11434/api/chat"
+        assert "authorization" not in request.headers
+        payload = json.loads(request.content)
+        assert payload["model"] == "qwen3:4b"
+        assert payload["format"] == model_input.output_schema
+        assert payload["stream"] is False
+        assert payload["think"] is False
+        return httpx.Response(
+            200,
+            json={
+                "model": "qwen3:4b",
+                "message": {"content": json.dumps(valid_decision())},
+                "done": True,
+                "done_reason": done_reason,
+                "prompt_eval_count": 100,
+                "eval_count": 40,
+            },
+        )
+
+    provider = OllamaModelProvider(
+        "http://localhost:11434", 1, transport=httpx.MockTransport(handler)
+    )
+    result = await generate_decision(
+        provider, "ollama", model_input, build_tool_executor().registry, 1
+    )
+    assert result.usage.input_tokens == 100
+    assert result.usage.output_tokens == 40
+    if expected is None:
+        assert result.error is None
+        assert result.policy_decision is not None
+        assert result.policy_decision.outcome == "ALLOW"
+        assert result.decision is not None
+        assert result.decision.tool_name == "get_service_health"
+    else:
+        assert result.error is not None and result.error.code == expected
+        assert result.decision is None
 
 
 @pytest.mark.parametrize(

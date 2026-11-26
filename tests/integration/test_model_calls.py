@@ -219,6 +219,11 @@ async def test_invalid_model_output_is_recorded_without_executing_tools(
     assert len(calls) == 1 and calls[0]["status"] == "FAILED"
     assert calls[0]["error_json"]["code"] == code
     assert calls[0]["input_tokens"] == 100
+    if code == "UNKNOWN_TOOL":
+        steps = (await client.get(f"/runs/{run['id']}/steps")).json()
+        policy_decision = steps[-1]["payload_json"]["policy_decision"]
+        assert policy_decision["outcome"] == "DENY"
+        assert policy_decision["rule"] == "UNKNOWN_TOOL"
     database = Database(database_url)
     try:
         async with database.engine.connect() as connection:
@@ -244,6 +249,50 @@ async def test_http_rate_limit_is_persisted_safely(
     assert calls[0]["input_tokens"] is None
     assert "private-fake-key" not in json.dumps(calls)
     assert providers.calls == 1
+
+
+async def test_rollback_proposal_pauses_with_policy_and_without_execution(
+    cloud: tuple[AsyncClient, HTTPProviders], database_url: str
+) -> None:
+    client, providers = cloud
+    proposal = {
+        "decision_type": "CALL_TOOL",
+        "reason": "Review the previous version",
+        "tool_name": "rollback_deployment",
+        "tool_arguments": {"service_name": "checkout-api", "target_version": "v41"},
+    }
+    providers.override_text = json.dumps(proposal)
+    run = await start(client)
+    for _ in range(4):
+        run = await tick(client, run)
+
+    assert run["current_state"] == "AWAITING_APPROVAL"
+    assert run["pending_decision"] == proposal
+    steps = (await client.get(f"/runs/{run['id']}/steps")).json()
+    calls = (await client.get(f"/runs/{run['id']}/model-calls")).json()
+    assert providers.calls == 1
+    assert steps[-1]["step_type"] == "APPROVAL_REQUIRED"
+    payload = steps[-1]["payload_json"]
+    assert payload["policy_decision"]["outcome"] == "REQUIRE_APPROVAL"
+    assert payload["decision"] == proposal
+    assert payload["model_call_id"] == calls[0]["id"]
+    assert calls[0]["step_id"] == steps[-1]["id"]
+    assert (
+        await client.post(
+            f"/runs/{run['id']}/step",
+            json={"expected_sequence_number": run["sequence_number"]},
+        )
+    ).status_code == 409
+
+    database = Database(database_url)
+    try:
+        async with database.engine.connect() as connection:
+            assert (
+                await connection.scalar(text("SELECT count(*) FROM tool_executions"))
+                == 0
+            )
+    finally:
+        await database.dispose()
 
 
 async def test_model_call_persistence_failure_rolls_back_decision(

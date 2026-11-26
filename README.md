@@ -5,9 +5,9 @@ software incidents. The project is designed to demonstrate safe tool use,
 durable workflows, human approval for risky actions, evaluation, and production
 engineering practices.
 
-The system is deliberately built in layers. The current milestone establishes
-the API, incident CRUD, typed simulator-backed tools, and a persisted deterministic
-agent runtime, plus interchangeable deterministic and OpenAI decision providers.
+Release `v0.1.0` supports an end-to-end checkout investigation. An operator
+reviews a proposed simulator rollback, then the run verifies recovery and
+resolves the incident. The decision provider can be mock, OpenAI, or local Ollama.
 
 ## V0 requirements
 
@@ -30,12 +30,15 @@ The engineering baseline provides:
 
 - a FastAPI application;
 - incident creation, retrieval, filtering, pagination, and partial updates;
-- discovery and validated execution of three read-only operational tools;
+- discovery of three read tools and two simulator remediation tools;
+- deterministic policy outcomes, with high-risk actions held for approval;
+- persisted approval requests, operator decisions, and single-use execution checks;
+- post-rollback health verification and audited incident resolution;
 - deterministic service health, logs, and deployment evidence;
 - persistent tool execution results, including structured failures;
 - manual-step agent runs with legal transitions, saved decisions, and ordered history;
 - deterministic tool selection, verification, escalation, and step budgets;
-- structured cloud decisions, model-call history, and reported token/latency accounting;
+- structured mock, cloud, and local decisions with model-call history and usage;
 - liveness and readiness endpoints;
 - PostgreSQL connectivity through async SQLAlchemy;
 - Alembic migration infrastructure;
@@ -82,11 +85,11 @@ Run the API and PostgreSQL:
 docker compose up --build
 ```
 
-The API is available at `http://localhost:8000`.
+The API is available at `http://localhost:8010`.
 
 ```bash
-curl http://localhost:8000/health
-curl http://localhost:8000/ready
+curl http://localhost:8010/health
+curl http://localhost:8010/ready
 ```
 
 Run the checks locally:
@@ -109,10 +112,10 @@ and removes its own temporary database. CI runs this suite automatically.
 
 ## Incident API
 
-Explore the endpoints at `http://localhost:8000/docs`.
+Explore the endpoints at `http://localhost:8010/docs`.
 
 ```bash
-curl -i http://localhost:8000/incidents \
+curl -i http://localhost:8010/incidents \
   -H 'Content-Type: application/json' \
   -d '{"title":"Checkout latency increased","service":"checkout-api","severity":"SEV2","description":"p95 latency increased after deployment","started_at":"2026-11-12T08:00:00Z"}'
 ```
@@ -138,12 +141,17 @@ uv run python scripts/seed_incidents.py --explain
 
 ## Documentation
 
+- [Project explanation, workflows, and learning questions](docs/project-explanation-guide.md)
+- [Saved milestone versions](docs/versions.md)
 - [Architecture](docs/architecture.md)
 - [Database and transactions](docs/database.md)
 - [Tool system and simulator](docs/tools.md)
 - [Start, demonstrate, and verify the project](docs/demo.md)
 - [Deterministic runtime](docs/runtime.md)
 - [Model providers and cloud setup](docs/models.md)
+- [Policy engine and simulator writes](docs/policy.md)
+- [Human approvals and walkthrough](docs/approvals.md)
+- [Recorded v0.1.0 checkout demo](docs/demo-v0.1.0.md)
 - [Failure and recovery model](docs/failure-model.md)
 - [Tool contract decision](docs/adr/0003-tool-contract.md)
 - [Runtime decision](docs/adr/0004-deterministic-runtime.md)

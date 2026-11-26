@@ -36,10 +36,14 @@ async def test_provider_collects_evidence_and_proposes_review_without_execution(
             await executor.execute(tool, decision.tool_arguments)
         )
     final = provider.decide(investigation)
-    assert final.decision_type == "ESCALATE"
+    assert final.decision_type == "CALL_TOOL"
     assert "v42" in final.reason
     assert "rollback" in final.reason
-    assert final.tool_name is None
+    assert final.tool_name == "rollback_deployment"
+    assert final.tool_arguments == {
+        "service_name": "checkout-api",
+        "target_version": "v41",
+    }
     assert len(investigation.evidence) == 3
 
 

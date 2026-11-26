@@ -68,6 +68,10 @@ async def execute_tool(
             ToolErrorCode.INVALID_OUTPUT: 502,
             ToolErrorCode.INTERNAL_ERROR: 502,
             ToolErrorCode.SERVICE_NOT_FOUND: 404,
+            ToolErrorCode.DEPLOYMENT_NOT_FOUND: 404,
+            ToolErrorCode.APPROVAL_EXPIRED: 409,
+            ToolErrorCode.APPROVAL_MISMATCH: 409,
+            ToolErrorCode.APPROVAL_STALE: 409,
         }[result.error.code]
     return result
 

@@ -28,7 +28,7 @@ async def test_health_returns_200_without_checking_database() -> None:
         response = await client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": "0.0.1"}
+    assert response.json() == {"status": "ok", "version": "0.1.0"}
 
 
 async def test_readiness_returns_200_when_database_is_available() -> None:
@@ -40,7 +40,7 @@ async def test_readiness_returns_200_when_database_is_available() -> None:
         response = await client.get("/ready")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ready", "version": "0.0.1"}
+    assert response.json() == {"status": "ready", "version": "0.1.0"}
 
 
 async def test_readiness_returns_503_when_database_is_unavailable() -> None:

@@ -53,11 +53,14 @@ def demonstrate(
     print(f"Provider: {run['model_provider']} / {run['model_name']}")
     print(f"{run['sequence_number']}: {run['current_state']}")
     for _ in range(101):
-        if run["status"] != "ACTIVE":
+        if run["status"] != "ACTIVE" or run["current_state"] == "AWAITING_APPROVAL":
             print(f"Status: {run['status']}")
             print(f"Summary: {run['summary']}")
             print(f"History: {base_url.rstrip('/')}/runs/{run['id']}/steps")
             print(f"Model calls: {base_url.rstrip('/')}/runs/{run['id']}/model-calls")
+            if run["current_state"] == "AWAITING_APPROVAL":
+                print(f"Pending approvals: {base_url.rstrip('/')}/approvals/pending")
+                print(f"After an operator decision, resume with --run-id {run['id']}")
             return
         before = run["current_state"]
         run = request(
@@ -72,10 +75,10 @@ def demonstrate(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base-url", default="http://localhost:8000")
+    parser.add_argument("--base-url", default="http://localhost:8010")
     parser.add_argument("--service", default="checkout-api")
     parser.add_argument("--run-id")
-    parser.add_argument("--provider", choices=["mock", "openai"])
+    parser.add_argument("--provider", choices=["mock", "openai", "ollama"])
     parser.add_argument("--max-steps", type=int, choices=range(1, 101), default=30)
     arguments = parser.parse_args()
     try:

@@ -1,4 +1,4 @@
-# Milestones 0–5 Demo
+# Milestones 0–8 Demo
 
 ## Start
 
@@ -11,8 +11,8 @@ docker compose up --build -d --wait
 docker compose ps
 ```
 
-The API is at `http://localhost:8000`. Swagger UI is at
-`http://localhost:8000/docs`. PostgreSQL is published at `localhost:55432`.
+The API is at `http://localhost:8010`. Swagger UI is at
+`http://localhost:8010/docs`. PostgreSQL is published at `localhost:55432`.
 Docker applies migrations before starting the API. Local Python commands use
 the default database URL or an override supplied through `AI_OPS_DATABASE_URL`.
 
@@ -21,13 +21,13 @@ the default database URL or an override supplied through `AI_OPS_DATABASE_URL`.
 1. Check readiness:
 
 ```bash
-curl -sS http://localhost:8000/ready
+curl -sS http://localhost:8010/ready
 ```
 
 2. Create an incident. Save the returned incident ID:
 
 ```bash
-curl -i http://localhost:8000/incidents \
+curl -i http://localhost:8010/incidents \
   -H 'Content-Type: application/json' \
   -d '{"title":"Checkout latency after deployment","service":"checkout-api","severity":"SEV2","description":"p95 latency increased to 1800ms after v42","started_at":"2026-11-12T08:00:00Z"}'
 ```
@@ -35,13 +35,13 @@ curl -i http://localhost:8000/incidents \
 3. Discover the available contracts:
 
 ```bash
-curl -sS http://localhost:8000/tools
+curl -sS http://localhost:8010/tools
 ```
 
 4. Read checkout health:
 
 ```bash
-curl -i http://localhost:8000/tools/get_service_health/execute \
+curl -i http://localhost:8010/tools/get_service_health/execute \
   -H 'Content-Type: application/json' \
   -d '{"arguments":{"service_name":"checkout-api"}}'
 ```
@@ -52,7 +52,7 @@ execution ID or Location header; it points to a persistent execution result.
 5. Read recent deployments:
 
 ```bash
-curl -sS http://localhost:8000/tools/get_recent_deployments/execute \
+curl -sS http://localhost:8010/tools/get_recent_deployments/execute \
   -H 'Content-Type: application/json' \
   -d '{"arguments":{"service_name":"checkout-api","limit":2}}'
 ```
@@ -62,7 +62,7 @@ Expect active deployment v42 at 07:52 UTC, preceded by v41.
 6. Search the matching logs in the fixed scenario time window:
 
 ```bash
-curl -sS http://localhost:8000/tools/search_logs/execute \
+curl -sS http://localhost:8010/tools/search_logs/execute \
   -H 'Content-Type: application/json' \
   -d '{"arguments":{"service_name":"checkout-api","query":"timeout","start_time":"2026-11-12T08:00:00Z","end_time":"2026-11-12T08:10:00Z","limit":10}}'
 ```
@@ -73,7 +73,7 @@ clock: the simulator is deterministic.
 7. Show a rejected request and its persisted failure:
 
 ```bash
-curl -i http://localhost:8000/tools/get_service_health/execute \
+curl -i http://localhost:8010/tools/get_service_health/execute \
   -H 'Content-Type: application/json' \
   -d '{"arguments":{"service_name":"checkout-api","permission_level":"ADMIN"}}'
 ```
@@ -84,7 +84,7 @@ permissions through arguments. Save the execution ID from this result too.
 8. Replace EXECUTION_ID with a returned UUID and retrieve its record:
 
 ```bash
-curl -sS http://localhost:8000/tool-executions/EXECUTION_ID
+curl -sS http://localhost:8010/tool-executions/EXECUTION_ID
 ```
 
 Restart the API and run that same lookup again to demonstrate persistence:
@@ -97,7 +97,7 @@ docker compose up -d --wait
 9. Replace INCIDENT_ID with the incident UUID and mark the investigation started:
 
 ```bash
-curl -X PATCH http://localhost:8000/incidents/INCIDENT_ID \
+curl -X PATCH http://localhost:8010/incidents/INCIDENT_ID \
   -H 'Content-Type: application/json' \
   -d '{"status":"INVESTIGATING"}'
 ```
@@ -112,8 +112,13 @@ uv run python scripts/demo_run.py
 ```
 
 The script creates a checkout incident and a run, then calls the manual-step API
-until termination. It prints every transition. Expect three reads and ESCALATED
-at sequence 19, with a v42 rollback-review recommendation. No rollback executes.
+until it terminates or pauses for approval. With the initial simulator fixture,
+expect three reads and `AWAITING_APPROVAL` at sequence 19 with a v41 proposal.
+See [the approval demo](approvals.md#run-the-demo) for the operator decision
+and resume steps. After approval, the mock checkout run rolls back to v41,
+takes a fresh health reading, and resolves the run and incident at sequence 23.
+The recorded run includes the planning calls, approval, tool results, and
+final incident state. [Recorded checkout demo](demo-v0.1.0.md)
 
 Compare the other outcomes:
 
@@ -135,8 +140,9 @@ For a slower presentation, use Swagger UI at /docs:
 4. Repeat using each response's sequence_number. Inspect pending_decision when
    the state is ACTION_SELECTED or EXECUTING.
 5. GET /runs/{id}/steps shows the whole history and tool-result payloads.
-6. Restart the API while the run is EXECUTING, then use GET /runs/{id} and step
-   again. The pending action survives the restart.
+6. Restart the API during a read in EXECUTING, then use GET /runs/{id} and step
+   again. The pending read survives the restart. Approvals also remain in the
+   database, but the new simulator process invalidates their execution.
 7. After termination, another step request returns 409.
 
 To finish a manually started run through the script:
@@ -155,8 +161,8 @@ uv run python scripts/demo_run.py --provider openai
 ```
 
 See models.md for local credential setup and API-container recreation before the
-cloud command. Operational evidence is simulated in both modes. Human approval
-and remediation are later milestones.
+cloud command. Operational evidence is simulated for each provider. Ollama
+and mock runs use the same approval workflow.
 
 ## Verify and inspect
 

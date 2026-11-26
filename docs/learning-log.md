@@ -1,5 +1,78 @@
 # Learning Log
 
+## 2026-11-26 — Milestone 8
+
+Completed the checkout workflow from evidence gathering through operator
+approval, simulator rollback, and fresh health verification. Verified recovery
+commits the final run state, health evidence, and incident resolution together.
+Degraded health, a failed read, and a changed incident scope prevent closure.
+
+Recorded the complete mock checkout run for `v0.1.0`. The audit trail has
+four planning calls, five tool results, and one consumed approval. All 263
+tests passed with PostgreSQL integration, Ruff, mypy, and Alembic checks.
+Added questions 89 through 96 to the learning guide. Milestone 9 covers
+durable execution and recovery.
+
+## 2026-11-26 — Milestone 7
+
+Added persisted approval requests and a pause at `AWAITING_APPROVAL`.
+Operator approval prepares an exact action for a later execution step.
+Denial ends the run. Execution checks the approval's hash, expiry,
+consumption state, current policy, and simulator revision.
+
+The default mock checkout run proposes rolling back v42 to v41. Approved
+execution changes the simulated deployment, and the verify step escalates
+for service recovery review. Migration 0005 adds approval storage.
+
+Verification passed with 260 tests, Ruff, mypy, and Alembic schema
+consistency. Added the milestone walkthrough and questions 78 to 88 to
+the learning guide. Milestone 8 will complete recovered health verification.
+
+## 2026-11-26 — Milestone 6
+
+Implemented the deterministic policy engine and simulator restart and rollback
+contracts. Planning records `ALLOW`, `DENY`, or `REQUIRE_APPROVAL` in the
+run step. The executor checks policy again for each invocation. A rollback
+proposal ends in an audited escalation. The simulator restart counter requires
+server opt-in, and rollback execution awaits Milestone 7.
+
+Added an optional Ollama provider using the installed `qwen3:4b` model.
+Validated the host connection from Docker Desktop and exercised healthy payment
+and degraded checkout. The checkout run saved a v41 rollback proposal and
+an `APPROVAL_REQUIRED` outcome. A subsequent read showed v42 active.
+
+Verification passed with 230 tests, Ruff lint and formatting, mypy, and
+Alembic schema consistency at revision `0004`. The guide now includes
+Milestone 6 workflows, demo commands, and questions 66 through 77.
+
+## 2026-11-22 — Milestone 5 restored and explained
+
+Restored the saved model-provider implementation on `milestone-5` and preserved
+the existing learning guide. Kept the local API at port 8010 and explicitly
+selected the original Milestone 5 PostgreSQL volume. Earlier milestone volumes
+remain separate.
+
+The runtime now uses a provider protocol, mock and OpenAI adapters, strict
+decision schemas, normalized errors, and model-call persistence. Each planning
+decision commits with its linked call record. Provider, model, and effort are
+saved per run; reported usage and latency are available through the model-call
+history endpoint.
+
+Validation passed: 221 tests with PostgreSQL integration enabled, Ruff lint and
+format checks, mypy, migration 0004 at head, and Alembic schema consistency. The
+running mock demo saved four planning calls, three tool steps, and twenty history
+entries. Cloud HTTP behavior was tested using mocked transports. No local API key
+was configured, so live cloud access remains unverified.
+
+Extended `docs/project-explanation-guide.md` through Milestone 5 with new files,
+workflow traces, configuration and demo commands, questions 43–65 with answers,
+and an explanation checklist. Updated its presentation scripts and historical
+scope. Recorded the user's requirement in `AGENTS.md`: update the learning guide
+after every milestone and do not add source comments or docstrings.
+
+Next: Milestone 6, the dedicated deterministic policy engine. Approval workflows
+and infrastructure-changing tools remain later work.
+
 ## 2026-11-12 — Milestone 5
 
 ### Built

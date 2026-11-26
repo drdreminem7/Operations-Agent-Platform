@@ -45,18 +45,22 @@ class FaultTool(Tool):
         return {"invalid": True}
 
 
-async def test_catalog_publishes_three_read_only_tool_contracts(
+async def test_catalog_publishes_read_and_simulator_write_contracts(
     client: AsyncClient,
 ) -> None:
     response = await client.get("/tools")
     assert response.status_code == 200
     definitions = response.json()
-    assert {item["metadata"]["name"] for item in definitions} == {
-        "get_service_health",
-        "search_logs",
-        "get_recent_deployments",
+    assert {
+        item["metadata"]["name"]: item["metadata"]["permission_level"]
+        for item in definitions
+    } == {
+        "get_service_health": "READ",
+        "search_logs": "READ",
+        "get_recent_deployments": "READ",
+        "restart_service": "WRITE_LOW_RISK",
+        "rollback_deployment": "WRITE_HIGH_RISK",
     }
-    assert all(item["metadata"]["permission_level"] == "READ" for item in definitions)
     assert all("properties" in item["input_schema"] for item in definitions)
 
 
@@ -71,6 +75,7 @@ async def test_execution_is_committed_and_survives_new_application(
     result = response.json()
     assert result["status"] == "SUCCEEDED"
     assert result["output"]["status"] == "degraded"
+    assert result["policy_decision"]["outcome"] == "ALLOW"
     database = Database(database_url)
     app = create_app(settings=Settings(database_url=database_url), database=database)
     async with app.router.lifespan_context(app):
@@ -126,6 +131,43 @@ async def test_execution_lookup_and_invalid_request_envelopes(
         json={"arguments": {"service_name": "checkout-api"}, "approval": True},
     )
     assert response.status_code == 422
+
+
+async def test_direct_rollback_records_required_approval_without_mutation(
+    client: AsyncClient,
+) -> None:
+    response = await client.post(
+        "/tools/rollback_deployment/execute",
+        json={"arguments": {"service_name": "checkout-api", "target_version": "v41"}},
+    )
+    assert response.status_code == 403
+    result = response.json()
+    assert result["policy_decision"]["outcome"] == "REQUIRE_APPROVAL"
+    assert result["output"] is None
+    assert (await client.get(response.headers["location"])).json() == result
+
+    spoofed = await client.post(
+        "/tools/rollback_deployment/execute",
+        json={
+            "arguments": {
+                "service_name": "checkout-api",
+                "target_version": "v41",
+                "approved": True,
+            }
+        },
+    )
+    assert spoofed.status_code == 422
+    assert spoofed.json()["error"]["code"] == "INVALID_ARGUMENTS"
+
+    deployments = await client.post(
+        "/tools/get_recent_deployments/execute",
+        json={"arguments": {"service_name": "checkout-api"}},
+    )
+    assert [
+        item["version"]
+        for item in deployments.json()["output"]["deployments"]
+        if item["status"] == "active"
+    ] == ["v42"]
 
 
 async def test_search_and_deployments_are_executable_through_http(

@@ -48,7 +48,8 @@ class DeterministicDecisionProvider:
         correlated = [
             deployment
             for deployment in deployments.deployments
-            if timedelta(0)
+            if deployment.status == "active"
+            and timedelta(0)
             <= context.incident.started_at - deployment.deployed_at
             <= timedelta(minutes=30)
             and any(
@@ -56,16 +57,30 @@ class DeterministicDecisionProvider:
                 for entry in logs.entries
             )
         ]
-        reason = (
-            f"Deployment {correlated[0].version} preceded the incident "
-            "within 30 minutes "
-            "and error logs followed it. Recommend operator review of a rollback; "
-            "no remediation has been executed."
-            if correlated
-            else "Evidence is insufficient to select a safe remediation. "
-            "Escalate for operator investigation."
-        )
+        if correlated:
+            active = correlated[0]
+            previous = next(
+                (
+                    item
+                    for item in deployments.deployments
+                    if item.status == "superseded"
+                    and item.deployed_at < active.deployed_at
+                ),
+                None,
+            )
+            if previous:
+                return AgentDecision(
+                    decision_type="CALL_TOOL",
+                    reason=f"Errors followed {active.version}. Review a rollback to "
+                    f"{previous.version}.",
+                    tool_name="rollback_deployment",
+                    tool_arguments={
+                        "service_name": service,
+                        "target_version": previous.version,
+                    },
+                )
         return AgentDecision(
             decision_type="ESCALATE",
-            reason=reason,
+            reason="Evidence is insufficient to select a safe remediation. "
+            "Escalate for operator investigation.",
         )

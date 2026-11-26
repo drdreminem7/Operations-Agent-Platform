@@ -18,10 +18,14 @@ class ToolRegistry:
             raise ValueError(f"Tool already registered: {tool.metadata.name}")
         self._tools[tool.metadata.name] = tool
 
+    def find(self, name: str) -> Tool | None:
+        return self._tools.get(name)
+
     def get(self, name: str) -> Tool:
-        if name not in self._tools:
+        tool = self.find(name)
+        if tool is None:
             raise ToolExecutionError(ToolErrorCode.UNKNOWN_TOOL, "Unknown tool")
-        return self._tools[name]
+        return tool
 
     def definitions(self) -> list[ToolDefinition]:
         return [

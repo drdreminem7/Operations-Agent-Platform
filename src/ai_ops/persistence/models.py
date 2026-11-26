@@ -11,6 +11,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -85,8 +86,8 @@ class AgentRun(Base):
     __table_args__ = (
         CheckConstraint(
             "current_state IN ('NEW', 'TRIAGE', 'GATHER_CONTEXT', 'PLAN', "
-            "'ACTION_SELECTED', 'EXECUTING', 'VERIFY', 'RESOLVED', "
-            "'ESCALATED', 'FAILED')",
+            "'AWAITING_APPROVAL', 'ACTION_SELECTED', 'EXECUTING', 'VERIFY', "
+            "'RESOLVED', 'ESCALATED', 'FAILED')",
             name="ck_agent_runs_state",
         ),
         CheckConstraint(
@@ -188,3 +189,42 @@ class ModelCall(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ApprovalRequest(Base):
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING', 'APPROVED', 'DENIED', 'EXPIRED', "
+            "'INVALIDATED', 'CONSUMED')",
+            name="ck_approval_requests_status",
+        ),
+        CheckConstraint(
+            "expires_at > requested_at", name="ck_approval_requests_expiry"
+        ),
+        CheckConstraint(
+            "(status = 'CONSUMED') = (consumed_at IS NOT NULL)",
+            name="ck_approval_requests_consumed",
+        ),
+        UniqueConstraint("request_step_id", name="uq_approval_requests_step"),
+        Index(
+            "uq_approval_requests_open_run",
+            "run_id",
+            unique=True,
+            postgresql_where=text("status IN ('PENDING', 'APPROVED')"),
+        ),
+        Index("ix_approval_requests_status_requested", "status", "requested_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("agent_runs.id"), index=True)
+    request_step_id: Mapped[UUID] = mapped_column(ForeignKey("run_steps.id"))
+    tool_name: Mapped[str] = mapped_column(String(64))
+    arguments_json: Mapped[dict[str, object]] = mapped_column(JSONB)
+    action_hash: Mapped[str] = mapped_column(String(64))
+    environment_version: Mapped[str | None] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(16))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

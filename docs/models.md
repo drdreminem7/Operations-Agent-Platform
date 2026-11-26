@@ -5,17 +5,17 @@
 ModelProvider.generate_decision accepts application-owned ModelRequest values and
 returns ModelResponse values. No HTTPX response or provider-specific envelope
 reaches the engine. MockModelProvider wraps the original deterministic rules.
-OpenAIModelProvider calls the Responses API through HTTPX, with no automatic retry
-or fallback. HTTPX is now a runtime dependency.
+OpenAIModelProvider calls the Responses API and OllamaModelProvider calls
+Ollama's local chat API through HTTPX. Calls have a deadline and a single attempt.
 
-The default is mock. New runs optionally select mock or openai. Provider, model
+The default is mock. New runs can select mock, openai, or ollama. Provider, model
 name, and reasoning effort are saved on the run; changes to server defaults do
 not silently change existing runs. Old runs migrate as mock/deterministic-v1/none.
 
 ## Requests and decisions
 
 Each PLAN reconstructs the incident snapshot and evidence, then supplies current
-state, remaining step budget, read-only tool definitions, constraints, and the
+state, remaining step budget, tool definitions selected by policy, constraints, and the
 output schema. Evidence is labelled untrusted data. Credentials and configuration
 internals are excluded. Do not put real credentials into incident descriptions
 or logs: those fields are included in prompts and persisted for inspection.
@@ -28,8 +28,9 @@ become required in the cloud schema; their defaults remain in tool definitions.
 
 The application revalidates returned decisions. They may CALL_TOOL or ESCALATE,
 but cannot choose states or execute code. Requests are checked for known tools,
-valid arguments, read-only metadata, and incident service scope. The executor
-rechecks its restrictions during action execution. Richer policy is Milestone 6.
+valid arguments, and incident service scope. The policy engine checks the tool's
+trusted permission metadata at selection and execution. A proposal requiring
+approval pauses the run for an operator decision. See [approvals.md](approvals.md).
 
 Malformed JSON, prose, missing fields, invalid enums, reasons over 2000 characters,
 unknown tools, invalid arguments, and prohibited operations fail the run. Refusals,
@@ -66,6 +67,8 @@ implemented; existing run and tool limits bound the initial scenarios.
 | AI_OPS_MODEL_TIMEOUT_SECONDS | 30 | Total deadline, at most 60 seconds |
 | AI_OPS_MODEL_MAX_OUTPUT_TOKENS | 2048 | Output budget, including reasoning |
 | AI_OPS_OPENAI_API_KEY | unset | Cloud credential |
+| AI_OPS_OLLAMA_BASE_URL | http://127.0.0.1:11434 | Host URL for local runs, defaults to http://host.docker.internal:11434 in Compose |
+| AI_OPS_OLLAMA_MODEL | qwen3:4b | Local Ollama model tag |
 
 Settings load from environment or a local .env file. The key uses SecretStr.
 An explicit openai run returns 503 if unconfigured. An openai global default
@@ -82,6 +85,25 @@ uv run python scripts/demo_run.py --provider mock
 The original deterministic flow remains available, with model-call history for
 every planning decision. Ordinary integration tests explicitly use mock with no
 key; cloud tests use an HTTPX mocked transport and cannot bill OpenAI.
+
+## Use Ollama on your laptop
+
+Start the Ollama desktop app or run `ollama serve` if it is stopped. Check that
+`ollama list` shows `qwen3:4b`. This project uses the native chat endpoint with a
+JSON schema in `format`, an output-token limit, and thinking disabled. Ollama's
+reported prompt and generation counts appear in the model-call history.
+[Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
+
+```bash
+docker compose up --build -d --wait
+uv run python scripts/demo_run.py --provider ollama --service payment-service --max-steps 12
+```
+
+The API container reaches Ollama through `host.docker.internal:11434` on Docker
+Desktop. Direct host runs use loopback. The mock remains the default. A smaller
+model can choose different actions despite the same schema, so inspect the saved
+decisions and use mock for repeatable tests. If model loading hits the deadline,
+configure `AI_OPS_MODEL_TIMEOUT_SECONDS` up to 60 and recreate the API container.
 
 ## Enable live cloud decisions
 

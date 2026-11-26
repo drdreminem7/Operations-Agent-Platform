@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from ai_ops.domain.policy import PolicyDecision
 from ai_ops.domain.runs import AgentContext, AgentDecision, RunState
 from ai_ops.tools.registry import ToolDefinition
 
@@ -73,6 +74,7 @@ class ModelCallResult(BaseModel):
     latency_ms: float
     decision: AgentDecision | None = None
     error: ModelFailure | None = None
+    policy_decision: PolicyDecision | None = None
 
 
 class ModelProvider(Protocol):

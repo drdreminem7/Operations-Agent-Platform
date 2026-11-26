@@ -8,9 +8,10 @@ and typed decisions. `agent/transitions.py` is the explicit transition table.
 `agent/decisions.py` chooses read requests from saved evidence.
 `agent/engine.py` coordinates one state transition per HTTP step request.
 
-The default mock provider uses Python rules. Milestone 5 adds an optional OpenAI
-provider behind the same interface. Each PLAN invokes the run's saved provider
-and stores a model-call record. See models.md for configuration and error behavior.
+The default mock provider uses Python rules. OpenAI and Ollama use the same
+provider interface. Each PLAN invokes the run's saved provider and stores a
+model-call record. The policy engine checks proposed tool calls before selection
+and before execution. See [models.md](models.md) and [policy.md](policy.md).
 
 ## State flow
 
@@ -21,6 +22,8 @@ NEW -> TRIAGE -> GATHER_CONTEXT -> PLAN -> ACTION_SELECTED -> EXECUTING -> VERIF
 
 VERIFY -> RESOLVED when service health is healthy
 PLAN -> ESCALATED after evidence gathering cannot safely resolve the incident
+PLAN -> AWAITING_APPROVAL -> ACTION_SELECTED after operator approval
+AWAITING_APPROVAL -> ESCALATED after denial or expiry
 Any active state -> ESCALATED when the step budget is exhausted
 Any active state -> FAILED for a controlled failure
 ```
@@ -46,8 +49,10 @@ linked tool_executions record in one commit. Direct tool invocations remain
 supported with null run/step links. Run state/status consistency, step numbering,
 foreign keys, and one execution per step are backed by database constraints.
 
-Run completion does not automatically change incident status. The operator can
-update the incident separately until the lifecycle relationship is designed.
+A healthy post-rollback read resolves the incident in the same transaction as
+the run transition and verification result. The incident must still match the
+run's service and start time. A routine healthy read without rollback resolves
+only the run.
 
 ## Manual API
 
@@ -68,7 +73,7 @@ The max_steps range is 1–100, default 30. It counts transitions after creation
 The final allowed transition is reserved for escalation if more progress would
 otherwise be attempted. The run cannot exceed its configured step budget.
 
-Run creation also accepts optional model_provider (mock or openai). Responses
+Run creation also accepts optional model_provider (mock, openai, or ollama). Responses
 include the frozen provider, model_name, and reasoning_effort. Inspect planning
 calls at GET /runs/{id}/model-calls. Unconfigured cloud access returns 503; handled
 model failures commit a FAILED transition and model-call audit record.
@@ -78,19 +83,28 @@ model failures commit a FAILED transition and model-call audit record.
 In mock mode, first inspect service health. If that returns healthy, VERIFY ends the run as
 RESOLVED: the current snapshot needs no remediation. Otherwise inspect recent
 deployments, then logs from ten minutes before to ten minutes after incident start.
-After those reads, PLAN escalates. A deployment within 30 minutes before incident
-start plus later error logs yields a recommendation for operator rollback review.
+After those reads, a deployment within 30 minutes before incident start plus
+later error logs can produce a rollback proposal for a previous version.
 Other evidence yields an insufficient-evidence escalation. Correlation is a simple
 heuristic and is not proof of causation.
 
 With incident start `2026-11-12T08:00:00Z`:
 
-- checkout-api: three tools, 19 transitions, ESCALATED with a v42 review recommendation.
+- checkout-api: three reads and AWAITING_APPROVAL at sequence 19 with a v41 proposal.
 - payment-service: one health read, 7 transitions, RESOLVED.
 - unknown-service: failed health read, 7 transitions, FAILED.
 - max_steps=3: budget escalation at sequence 3 before a tool executes.
 
-All operational data remains the fixed simulator snapshot from Milestone 3.
+With operator approval, checkout switches to the healthy v41 simulator profile.
+In the next `VERIFY` step, application code calls `get_service_health` for the
+incident's service without another provider call. The fresh result is saved as
+`RECOVERY_CHECKED` with a link to the rollback execution. A healthy reading
+resolves the run and incident, an unhealthy service escalates, and a failed
+health tool fails the run. If an operator changed the incident's service or start
+time since the run began, the run escalates for review.
+
+The simulator starts with its fixed incident fixture. Runtime changes remain
+in process memory. [Recorded checkout demo](demo-v0.1.0.md)
 
 ## Concurrency and crashes
 
@@ -101,13 +115,14 @@ constraint additionally prevents duplicate history entries.
 
 The transaction and row lock remain open during tool calls and model requests,
 each bounded by its configured deadline.
-This is an intentional single-process V0 tradeoff: it serializes a run and avoids
-introducing worker leases before background execution is needed. Tool execution
+This serializes a run without worker leases. Tool execution
 is bounded by the existing cooperative timeout.
 
-A crash after the tool returns but before commit can cause the read to run again
-when the same step is retried. There is no exactly-once claim. Writes remain
-blocked by the tool executor. See failure-model.md for recovery boundaries.
+A crash after a tool returns but before commit can cause the invocation to run
+again when the same step is retried. Approved rollback checks the simulator
+revision before invoking the tool. Low-risk writes require server opt-in.
+PostgreSQL rollback does not reverse an
+in-memory action. See [failure-model.md](failure-model.md) for recovery boundaries.
 
 ## Demonstrate
 

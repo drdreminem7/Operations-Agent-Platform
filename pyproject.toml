@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ai-ops-agent"
-version = "0.0.1"
+version = "0.1.0"
 description = "A production-style AI operations agent platform"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

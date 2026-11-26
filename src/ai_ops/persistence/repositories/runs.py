@@ -34,6 +34,6 @@ class RunRepository:
             evidence=[
                 ToolResult.model_validate(step.payload_json["tool_result"])
                 for step in steps
-                if step.step_type == "TOOL_EXECUTED"
+                if step.step_type in {"TOOL_EXECUTED", "RECOVERY_CHECKED"}
             ],
         )
