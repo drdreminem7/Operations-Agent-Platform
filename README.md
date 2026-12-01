@@ -14,9 +14,9 @@ background work, evaluation, fault recovery, configurable model routing,
 self-hosted vLLM, and an optional Go gateway.
 [Project walkthrough](docs/project-explanation-guide.md)
 
-## V0 requirements
+## Original V0 requirements
 
-The first complete workflow will let an operator create an incident, start an
+The first complete workflow lets an operator create an incident, start an
 agent run, gather simulated evidence through tools, select a next action, pause
 for approval before a dangerous action, execute an approved action, verify its
 effect, and inspect the complete history afterward.
@@ -31,7 +31,7 @@ The initial engineering guarantees are:
 
 ## Current scope
 
-The engineering baseline provides:
+The platform provides the following capabilities.
 
 - a FastAPI application;
 - incident creation, retrieval, filtering, pagination, and partial updates;
@@ -192,9 +192,21 @@ uv run python scripts/seed_incidents.py --explain
 - [Learning log](docs/learning-log.md)
 - [Full engineering plan](production-ai-operations-agent-platform-plan.md)
 
-## Explicit V0 non-goals
+## Runtime scope and experiments
 
-V0 does not include real infrastructure access, autonomous shell execution,
-multiple agents, distributed execution, Kubernetes, LangGraph, Redis, a vector
-database, or long-term memory.
+- **LangGraph** runs in a separate PostgreSQL-backed experiment that compares
+  checkpointing, approval, and recovery with the native runtime.
+  [LangGraph comparison](docs/langgraph-comparison.md)
+- **Redis** is a simulated dependency in incident fixtures. PostgreSQL stores
+  operational data and backs the worker queue.
+  [Incident simulator](docs/simulator.md)
+- **Background execution** supports concurrent runs and database-backed job
+  leasing. The documented deployment runs the API, worker, and PostgreSQL on
+  one machine through Docker Compose. [Worker walkthrough](docs/worker.md)
+
+Tool actions target the simulator. The agent runs one decision loop per
+investigation, and PostgreSQL retains incident history, evidence, and audit
+records. The project keeps live infrastructure access, autonomous shell
+execution, multi-agent coordination, Kubernetes, vector search, and long-term
+agent memory outside its current scope.
 
