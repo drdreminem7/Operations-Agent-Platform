@@ -12,9 +12,11 @@ COPY src ./src
 COPY alembic.ini ./
 COPY migrations ./migrations
 
-RUN uv sync --frozen --no-dev
+RUN uv sync --locked --no-dev && useradd --system --uid 10001 --create-home aiops
+
+USER aiops
 
 EXPOSE 8000
 
-CMD ["uv", "run", "--no-sync", "uvicorn", "ai_ops.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uv", "run", "--no-sync", "uvicorn", "ai_ops.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
 

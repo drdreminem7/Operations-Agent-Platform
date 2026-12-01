@@ -1,4 +1,7 @@
-from ai_ops.simulator.scenarios import build_bad_deployment_environment
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ai_ops.simulator.catalog import Scenario, build_scenario
+from ai_ops.simulator.environment import SimulatorEnvironment
 from ai_ops.tools.executor import ToolExecutor
 from ai_ops.tools.implementations.operations import (
     GetRecentDeployments,
@@ -10,8 +13,14 @@ from ai_ops.tools.policy import PolicyEngine
 from ai_ops.tools.registry import ToolRegistry
 
 
-def build_tool_executor(*, allow_low_risk_writes: bool = False) -> ToolExecutor:
-    environment = build_bad_deployment_environment()
+def build_tool_executor(
+    *,
+    allow_low_risk_writes: bool = False,
+    sessions: async_sessionmaker[AsyncSession] | None = None,
+    environment: SimulatorEnvironment | None = None,
+    scenario: Scenario = Scenario.BAD_DEPLOYMENT,
+) -> ToolExecutor:
+    environment = environment or build_scenario(scenario, sessions)
     registry = ToolRegistry()
     for tool in (
         GetServiceHealth(environment),

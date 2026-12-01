@@ -52,10 +52,10 @@ query timeouts at 08:02 and 08:05 UTC, after a normal observation at 07:55 UTC.
 The previous deployment is v41. Read evidence supports investigating the recent
 deployment and can support an operator review recommendation.
 
-Snapshots are immutable Pydantic records with tuple collections. Authorized
-simulator writes replace a snapshot within the API process. A process restart
-restores the initial fixture. Incident creation and the seed script populate
-database records independently of the simulator.
+Snapshots are immutable Pydantic records with tuple collections. PostgreSQL
+stores the current service snapshot and its generation across API restarts.
+The app seeds the fixture when it first reads a service. Incident creation and
+the seed script populate records independently of the simulator.
 
 ## HTTP workflow
 
@@ -105,13 +105,12 @@ unchanged by this migration. Migration 0003 adds optional run/step foreign keys:
 runtime tools link to their run and transition, while direct tool requests keep
 null links. The runtime reuses this executor without HTTP requests to itself.
 
-For direct tool requests, the transaction begins after execution, so a database
-connection is not held during a tool call. The runtime holds a
-transaction and run lock during its tool call, then saves the transition and
-tool record together. If persistence fails, the API must not report success.
-A crash or cancellation between execution and commit can leave an unrecorded
-invocation. Any enabled simulator write lives in process memory and cannot be
-reversed by rolling back the database transaction. Timeouts are cooperative
+Direct tool requests commit simulator mutations with their audit record.
+Each separate direct request has a new execution ID. Run actions use a stable
+ID and a committed action journal, then link the result to the run step
+in the run transaction. [Failure recovery details](failure-model.md)
+
+Timeouts are cooperative
 async cancellation; blocking Python or uncooperative tools need a stronger
 execution boundary before they can be supported. Only bundled application tools
 are registered. There is no arbitrary code, shell, or infrastructure access.

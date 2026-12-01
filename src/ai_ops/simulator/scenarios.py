@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from ai_ops.simulator.environment import (
     Deployment,
     LogEntry,
@@ -7,6 +9,7 @@ from ai_ops.simulator.environment import (
     ServiceSnapshot,
     SimulatorEnvironment,
 )
+from ai_ops.simulator.postgres import PostgresSimulator
 
 SCENARIO_TIME = datetime(2026, 11, 12, 8, 10, tzinfo=UTC)
 
@@ -25,9 +28,19 @@ def deployment_health(service_name: str, *, degraded: bool) -> ServiceHealth:
     )
 
 
-def build_bad_deployment_environment() -> SimulatorEnvironment:
+def build_bad_deployment_environment(
+    sessions: async_sessionmaker[AsyncSession] | None = None,
+) -> SimulatorEnvironment:
     services = []
-    for service_name in ("checkout-api", "payment-service", "worker-service"):
+    for service_name in (
+        "api-gateway",
+        "checkout-api",
+        "payment-service",
+        "inventory-service",
+        "postgres",
+        "redis",
+        "worker-service",
+    ):
         degraded = service_name == "checkout-api"
         services.append(
             ServiceSnapshot(
@@ -76,10 +89,10 @@ def build_bad_deployment_environment() -> SimulatorEnvironment:
                 ),
             )
         )
-    return SimulatorEnvironment(
-        tuple(services),
-        {
-            ("checkout-api", "v42"): deployment_health("checkout-api", degraded=True),
-            ("checkout-api", "v41"): deployment_health("checkout-api", degraded=False),
-        },
-    )
+    profiles = {
+        ("checkout-api", "v42"): deployment_health("checkout-api", degraded=True),
+        ("checkout-api", "v41"): deployment_health("checkout-api", degraded=False),
+    }
+    if sessions is not None:
+        return PostgresSimulator(tuple(services), profiles, sessions)
+    return SimulatorEnvironment(tuple(services), profiles)

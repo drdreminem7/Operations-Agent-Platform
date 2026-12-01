@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -24,8 +27,10 @@ jobs:
     env:
       AI_OPS_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/ai_ops_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
         with:
           version: "0.11.7"
           enable-cache: true
@@ -33,6 +38,8 @@ jobs:
         run: uv python install 3.12
       - name: Install dependencies
         run: uv sync --locked --all-groups
+      - name: Audit locked dependencies
+        run: uv audit --frozen --preview-features audit
       - name: Lint
         run: uv run ruff check .
       - name: Check formatting
@@ -41,3 +48,19 @@ jobs:
         run: uv run mypy src tests scripts
       - name: Test
         run: uv run pytest
+      - name: Evaluate mock agent
+        run: uv run python -m ai_ops.evaluation.cli --database-url "$AI_OPS_TEST_DATABASE_URL" --output candidate.json
+      - name: Compare evaluations
+        run: |
+          status=0
+          uv run python -m ai_ops.evaluation.compare evals/baseline.json candidate.json --output comparison.md || status=$?
+          if test -f comparison.md; then cat comparison.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"
+      - name: Evaluate simulator scenarios
+        run: uv run python -m ai_ops.evaluation.cli --database-url "$AI_OPS_TEST_DATABASE_URL" --cases evals/simulator-cases.json --output simulator-candidate.json
+      - name: Compare simulator evaluations
+        run: |
+          status=0
+          uv run python -m ai_ops.evaluation.compare evals/simulator-baseline.json simulator-candidate.json --output simulator-comparison.md || status=$?
+          if test -f simulator-comparison.md; then cat simulator-comparison.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"

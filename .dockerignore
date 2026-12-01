@@ -10,6 +10,10 @@ __pycache__
 .coverage
 .DS_Store
 .env
+.env.*
+!.env.example
 docs
 tests
 production-ai-operations-agent-platform-plan.md
+experiments
+gateway

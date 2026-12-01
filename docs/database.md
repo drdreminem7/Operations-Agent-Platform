@@ -45,7 +45,7 @@ future improvement if those problems matter.
 
 ## Migrations and testing
 
-Run `uv run alembic upgrade head` to apply migrations through `0005`. Docker Compose runs
+Run `uv run alembic upgrade head` to apply migrations through `0006`. Docker Compose runs
 it before the API starts. `uv run alembic check` detects model/schema drift.
 The integration suite also verifies downgrade and upgrade on an isolated
 database. Never downgrade a database containing incident data you need.
@@ -116,3 +116,13 @@ agent runs. Each approval links to the run and the requesting step, with a
 unique partial index covering `PENDING` and `APPROVED` per run. The request
 stores the action hash, original tool arguments, simulator revision, and
 timestamps. The run row serializes updates to both run state and approval state.
+
+## Action executions and simulator snapshots
+
+Migration `0006` creates `action_executions` and `simulator_services`.
+The former stores one action per run and target step, including a stable ID,
+retry policy, arguments, optional approval hash, attempts, status, and result.
+The latter stores each service's JSONB snapshot and durable generation ID.
+The simulator seeds an initial snapshot on first use. The action transaction
+commits a simulator mutation and its result together. The run transaction
+links the result to the run's history afterward. [Failure recovery details](failure-model.md)

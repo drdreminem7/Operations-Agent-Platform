@@ -7,7 +7,12 @@ engineering practices.
 
 Release `v0.1.0` supports an end-to-end checkout investigation. An operator
 reviews a proposed simulator rollback, then the run verifies recovery and
-resolves the incident. The decision provider can be mock, OpenAI, or local Ollama.
+resolves the incident. The decision provider can be mock, OpenAI, or local Ollama for that release.
+
+The current implementation extends that release through Milestone 21 with
+background work, evaluation, fault recovery, configurable model routing,
+self-hosted vLLM, and an optional Go gateway.
+[Project walkthrough](docs/project-explanation-guide.md)
 
 ## V0 requirements
 
@@ -34,9 +39,15 @@ The engineering baseline provides:
 - deterministic policy outcomes, with high-risk actions held for approval;
 - persisted approval requests, operator decisions, and single-use execution checks;
 - post-rollback health verification and audited incident resolution;
+- persisted tool outcomes, bounded retries, and explicit review of uncertain executions;
 - deterministic service health, logs, and deployment evidence;
 - persistent tool execution results, including structured failures;
-- manual-step agent runs with legal transitions, saved decisions, and ordered history;
+- manual and worker-driven runs with saved decisions and ordered history;
+- PostgreSQL job leasing, heartbeat, retry, and approval wake-up;
+- JSON events, OpenTelemetry traces, Prometheus metrics, and a Grafana dashboard;
+- a 39-case evaluation harness across two gated suites for outcomes, safety, and recovery;
+- thirteen simulator profiles and persisted run budgets;
+- separate operator and approver credentials and bounded API requests;
 - deterministic tool selection, verification, escalation, and step budgets;
 - structured mock, cloud, and local decisions with model-call history and usage;
 - liveness and readiness endpoints;
@@ -45,7 +56,7 @@ The engineering baseline provides:
 - validated environment-based configuration;
 - linting, type checking, tests, containers, and CI.
 
-## Planned workflow
+## Investigation workflow
 
 ```text
 incident
@@ -79,10 +90,10 @@ uv sync
 Local settings default to PostgreSQL on `localhost:55432`. Override them through
 environment variables or an optional `.env` file using the `AI_OPS_` prefix.
 
-Run the API and PostgreSQL:
+Run the API, worker, and PostgreSQL.
 
 ```bash
-docker compose up --build
+docker compose up --build -d --wait
 ```
 
 The API is available at `http://localhost:8010`.
@@ -91,6 +102,16 @@ The API is available at `http://localhost:8010`.
 curl http://localhost:8010/health
 curl http://localhost:8010/ready
 ```
+
+Queue a healthy-service demo and run the evaluation suite.
+
+```bash
+uv run python scripts/demo_run.py --provider mock --service payment-service --background
+uv run python -m ai_ops.evaluation.cli --output /tmp/ai-ops-eval.json
+```
+
+The [observability walkthrough](docs/observability.md) shows how to start
+Grafana, Prometheus, and Jaeger.
 
 Run the checks locally:
 
@@ -153,6 +174,17 @@ uv run python scripts/seed_incidents.py --explain
 - [Human approvals and walkthrough](docs/approvals.md)
 - [Recorded v0.1.0 checkout demo](docs/demo-v0.1.0.md)
 - [Failure and recovery model](docs/failure-model.md)
+- [Background worker](docs/worker.md)
+- [Observability](docs/observability.md)
+- [Evaluation framework and mock baselines](docs/evaluation.md)
+- [Incident simulator and run limits](docs/simulator.md)
+- [Security and authentication](docs/security.md)
+- [Performance baseline](docs/performance.md)
+- [Fault injection suite](docs/fault-injection.md)
+- [LangGraph comparison](docs/langgraph-comparison.md)
+- [Model routing](docs/model-routing.md)
+- [Self-hosted vLLM](docs/vllm.md)
+- [Go gateway](docs/gateway.md)
 - [Tool contract decision](docs/adr/0003-tool-contract.md)
 - [Runtime decision](docs/adr/0004-deterministic-runtime.md)
 - [Model provider decision](docs/adr/0005-model-provider.md)

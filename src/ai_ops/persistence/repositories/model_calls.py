@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_ops.models.base import ModelCallResult
-from ai_ops.persistence.models import ModelCall
+from ai_ops.persistence.models import ModelCall, RunStep
 
 
 class ModelCallRepository:
@@ -24,6 +24,9 @@ class ModelCallRepository:
                 id=result.id,
                 run_id=run_id,
                 step_id=step_id,
+                attempt=result.attempt,
+                route=result.route,
+                estimated_cost_usd=result.estimated_cost_usd,
                 provider=result.provider,
                 model_name=result.model_name,
                 status="FAILED" if result.error else "SUCCEEDED",
@@ -48,7 +51,8 @@ class ModelCallRepository:
         return list(
             await self.session.scalars(
                 select(ModelCall)
+                .join(RunStep, RunStep.id == ModelCall.step_id)
                 .where(ModelCall.run_id == run_id)
-                .order_by(ModelCall.created_at, ModelCall.id)
+                .order_by(RunStep.sequence_number, ModelCall.attempt)
             )
         )

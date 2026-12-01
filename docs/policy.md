@@ -41,9 +41,9 @@ execution on this local API. Each invocation can increment the counter again.
 `rollback_deployment` takes `service_name` and `target_version`. The
 implementation can switch the active version to an existing superseded
 deployment. The executor requires a current, matching approval from the run.
-The simulator stores changes in process memory. Restarting the API resets the
-simulator while PostgreSQL retains the audit history. These tools model a restart
-counter and version changes independently of service recovery.
+PostgreSQL stores the simulator state and audit history across API restarts.
+The restart changes a counter. The scenario maps checkout deployment versions
+to health profiles for the post-rollback recovery check.
 
 ## Try it locally
 
@@ -55,8 +55,8 @@ curl -i http://localhost:8010/tools/rollback_deployment/execute \
   -d '{"arguments":{"service_name":"checkout-api","target_version":"v41"}}'
 ```
 
-The rollback returns HTTP 403 and `REQUIRE_APPROVAL`. Read deployments to check
-that v42 is still active.
+The rollback returns HTTP 403 and `REQUIRE_APPROVAL`. Read deployments to
+confirm the current version did not change.
 
 ```bash
 curl -fsS http://localhost:8010/tools/get_recent_deployments/execute \
@@ -74,7 +74,6 @@ curl -fsS http://localhost:8010/tools/restart_service/execute \
 AI_OPS_ALLOW_LOW_RISK_WRITES=false docker compose up -d --force-recreate --wait api
 ```
 
-The simulator and PostgreSQL do not share a transaction. An enabled restart that
-runs before a failed database commit can remain visible to that API process
-without a corresponding audit row. User authentication and durable writes
-remain separate concerns.
+Each direct restart request is a separate invocation and commits with its audit
+record. An interrupted run restart with an unknown outcome escalates for review.
+[Failure recovery details](failure-model.md)

@@ -39,13 +39,12 @@ with multiple users need authentication and reviewer authorization. Model
 providers return tool proposals through a separate interface without access to
 approval decisions.
 
-The simulator revision includes a process identifier and a per-service revision.
-Changing the target service's simulator state or restarting the API invalidates
-execution under earlier approvals. PostgreSQL keeps the approval history. A
-failed database commit cannot undo a simulator write. If a rollback already
-changed the version before the commit failed, that revision change blocks a
-retry under the original approval. This is an in-memory simulator, with durable
-side effects and recovery reserved for later work.
+The simulator identifies the approved state with a persistent generation ID and
+per-service revision. API restart preserves both. A service change invalidates
+approvals for earlier revisions. Milestone 9 commits a bundled simulator write
+with its action result. If the run transaction fails afterward, resuming the
+same step finalizes the saved action and consumes the approval without repeating
+the effect. [Failure recovery details](failure-model.md)
 
 ## Run the demo
 
@@ -81,6 +80,6 @@ curl -fsS http://localhost:8010/runs/RUN_ID/steps | uv run python -m json.tool
 An approved rollback changes the active simulated deployment to `v41`.
 The next step takes a fresh health reading and resolves the run and incident
 when the service is healthy and the incident still refers to the same service
-and start time. A denied run leaves the deployment at `v42`. An API restart
-restores the initial fixture and invalidates execution under approvals created
-in the prior process. [Recorded checkout demo](demo-v0.1.0.md)
+and start time. A denied run leaves the deployment at `v42`. Use a fresh
+simulator database for another rollback demo after reaching `v41`. An API
+restart preserves the active version. [Recorded checkout demo](demo-v0.1.0.md)

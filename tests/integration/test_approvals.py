@@ -5,6 +5,7 @@ import pytest
 from httpx import AsyncClient, Response
 from pydantic import BaseModel
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_ops.persistence.database import Database
 from ai_ops.simulator.environment import ServiceHealth
@@ -157,12 +158,19 @@ async def test_rollback_without_verified_recovery_leaves_incident_open(
     run = await approved_run_at_verify(client)
     original = GetServiceHealth.execute
 
-    async def check(tool: GetServiceHealth, arguments: BaseModel) -> object:
+    async def check(
+        tool: GetServiceHealth,
+        arguments: BaseModel,
+        *,
+        session: AsyncSession | None = None,
+    ) -> object:
         if read_fails:
             raise ToolExecutionError(
                 ToolErrorCode.INTERNAL_ERROR, "Unavailable evidence"
             )
-        current = ServiceHealth.model_validate(await original(tool, arguments))
+        current = ServiceHealth.model_validate(
+            await original(tool, arguments, session=session)
+        )
         return current.model_copy(
             update={"status": "degraded", "healthy_instances": 2, "error_rate": 0.12}
         )

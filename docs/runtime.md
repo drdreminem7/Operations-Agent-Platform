@@ -104,7 +104,8 @@ health tool fails the run. If an operator changed the incident's service or star
 time since the run began, the run escalates for review.
 
 The simulator starts with its fixed incident fixture. Runtime changes remain
-in process memory. [Recorded checkout demo](demo-v0.1.0.md)
+in PostgreSQL across API restarts. The first release recording used an earlier
+simulator implementation. [Recorded checkout demo](demo-v0.1.0.md)
 
 ## Concurrency and crashes
 
@@ -118,11 +119,11 @@ each bounded by its configured deadline.
 This serializes a run without worker leases. Tool execution
 is bounded by the existing cooperative timeout.
 
-A crash after a tool returns but before commit can cause the invocation to run
-again when the same step is retried. Approved rollback checks the simulator
-revision before invoking the tool. Low-risk writes require server opt-in.
-PostgreSQL rollback does not reverse an
-in-memory action. See [failure-model.md](failure-model.md) for recovery boundaries.
+Run tool actions use a durable journal. If the action result commits before a
+run step is finalized, stepping again reuses the result. A replayable action
+with an interrupted transaction can run again under the same action ID.
+An uncertain non-idempotent action escalates. Fetch the current run sequence
+before resuming. [Failure recovery details](failure-model.md)
 
 ## Demonstrate
 

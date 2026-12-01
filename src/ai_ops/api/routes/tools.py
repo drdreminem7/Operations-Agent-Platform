@@ -55,8 +55,10 @@ async def execute_tool(
     session: Session,
     response: Response,
 ) -> ToolResult:
-    result = await executor.execute(tool_name, invocation.arguments)
     async with session.begin():
+        result = await executor.execute(
+            tool_name, invocation.arguments, session=session
+        )
         await ToolExecutionRepository(session).record(invocation.arguments, result)
     response.headers["Location"] = f"/tool-executions/{result.execution_id}"
     if result.error is not None:
@@ -72,6 +74,8 @@ async def execute_tool(
             ToolErrorCode.APPROVAL_EXPIRED: 409,
             ToolErrorCode.APPROVAL_MISMATCH: 409,
             ToolErrorCode.APPROVAL_STALE: 409,
+            ToolErrorCode.EXECUTION_IN_DOUBT: 409,
+            ToolErrorCode.RETRY_EXHAUSTED: 503,
         }[result.error.code]
     return result
 

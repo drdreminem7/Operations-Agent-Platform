@@ -1,4 +1,5 @@
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_ops.simulator.environment import SimulatorEnvironment
 from ai_ops.tools.base import PermissionLevel, Tool, ToolMetadata
@@ -25,6 +26,7 @@ class RestartService(Tool):
         description="Record a simulator-only service restart.",
         permission_level=PermissionLevel.WRITE_LOW_RISK,
         side_effects=True,
+        retry_policy="WRITE_NON_IDEMPOTENT",
         idempotency_policy="UNSPECIFIED",
     )
     input_model = ServiceInput
@@ -33,10 +35,20 @@ class RestartService(Tool):
     def __init__(self, environment: SimulatorEnvironment) -> None:
         self.environment = environment
 
-    async def execute(self, arguments: BaseModel) -> RestartOutput:
+    async def execute(
+        self, arguments: BaseModel, *, session: AsyncSession | None = None
+    ) -> RestartOutput:
         data = ServiceInput.model_validate(arguments)
-        count = self.environment.restart_service(data.service_name)
+        count = await self.environment.restart_service(data.service_name, session)
         return RestartOutput(service_name=data.service_name, restart_count=count)
+
+    async def execute_in_transaction(
+        self,
+        arguments: BaseModel,
+        session: AsyncSession,
+        expected_version: str | None = None,
+    ) -> RestartOutput:
+        return await self.execute(arguments, session=session)
 
 
 class RollbackDeployment(Tool):
@@ -46,7 +58,8 @@ class RollbackDeployment(Tool):
         permission_level=PermissionLevel.WRITE_HIGH_RISK,
         side_effects=True,
         approval_required=True,
-        idempotency_policy="UNSPECIFIED",
+        retry_policy="WRITE_IDEMPOTENT",
+        idempotency_policy="DURABLE_ACTION",
     )
     input_model = RollbackInput
     output_model = RollbackOutput
@@ -54,13 +67,38 @@ class RollbackDeployment(Tool):
     def __init__(self, environment: SimulatorEnvironment) -> None:
         self.environment = environment
 
-    def approval_version(self, arguments: BaseModel) -> str:
+    async def approval_version(
+        self, arguments: BaseModel, session: AsyncSession | None = None
+    ) -> str:
         data = RollbackInput.model_validate(arguments)
-        return self.environment.rollback_version(data.service_name, data.target_version)
+        return await self.environment.rollback_version(
+            data.service_name, data.target_version, session
+        )
 
-    async def execute(self, arguments: BaseModel) -> RollbackOutput:
+    async def execute(
+        self,
+        arguments: BaseModel,
+        *,
+        session: AsyncSession | None = None,
+        expected_version: str | None = None,
+    ) -> RollbackOutput:
         data = RollbackInput.model_validate(arguments)
-        self.environment.rollback_deployment(data.service_name, data.target_version)
+        await self.environment.rollback_deployment(
+            data.service_name,
+            data.target_version,
+            session,
+            expected_version=expected_version,
+        )
         return RollbackOutput(
             service_name=data.service_name, active_version=data.target_version
+        )
+
+    async def execute_in_transaction(
+        self,
+        arguments: BaseModel,
+        session: AsyncSession,
+        expected_version: str | None = None,
+    ) -> RollbackOutput:
+        return await self.execute(
+            arguments, session=session, expected_version=expected_version
         )

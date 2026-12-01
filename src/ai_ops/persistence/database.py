@@ -7,8 +7,15 @@ class Database:
         self._engine: AsyncEngine = create_async_engine(
             database_url,
             pool_pre_ping=True,
+            hide_parameters=True,
         )
         self.session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
+        self._action_engine = create_async_engine(
+            database_url, pool_pre_ping=True, hide_parameters=True
+        )
+        self.action_sessions = async_sessionmaker(
+            self._action_engine, expire_on_commit=False
+        )
 
     @property
     def engine(self) -> AsyncEngine:
@@ -20,3 +27,4 @@ class Database:
 
     async def dispose(self) -> None:
         await self._engine.dispose()
+        await self._action_engine.dispose()

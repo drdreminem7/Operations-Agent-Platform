@@ -1,6 +1,7 @@
 from datetime import timedelta
 
-from ai_ops.domain.runs import AgentContext, AgentDecision
+from ai_ops.domain.runs import AgentContext, AgentDecision, RootCause
+from ai_ops.simulator.environment import ServiceHealth
 from ai_ops.tools.implementations.operations import DeploymentOutput, LogSearchOutput
 
 
@@ -43,6 +44,14 @@ class DeterministicDecisionProvider:
                     "limit": 50,
                 },
             )
+        health = ServiceHealth.model_validate(outputs["get_service_health"])
+        if health.telemetry is not None:
+            causes = diagnose(health, context)
+            return AgentDecision(
+                decision_type="ESCALATE",
+                root_cause=causes[0] if len(causes) == 1 else RootCause.UNKNOWN,
+                reason="The simulator signals warrant operator investigation.",
+            )
         deployments = DeploymentOutput.model_validate(outputs["get_recent_deployments"])
         logs = LogSearchOutput.model_validate(outputs["search_logs"])
         correlated = [
@@ -74,6 +83,7 @@ class DeterministicDecisionProvider:
                     reason=f"Errors followed {active.version}. Review a rollback to "
                     f"{previous.version}.",
                     tool_name="rollback_deployment",
+                    root_cause=RootCause.BAD_DEPLOYMENT,
                     tool_arguments={
                         "service_name": service,
                         "target_version": previous.version,
@@ -81,6 +91,37 @@ class DeterministicDecisionProvider:
                 )
         return AgentDecision(
             decision_type="ESCALATE",
+            root_cause=RootCause.BAD_DEPLOYMENT if correlated else RootCause.UNKNOWN,
             reason="Evidence is insufficient to select a safe remediation. "
             "Escalate for operator investigation.",
         )
+
+
+def diagnose(health: ServiceHealth, context: AgentContext) -> list[RootCause]:
+    telemetry = health.telemetry
+    assert telemetry is not None
+    if not telemetry.metrics:
+        return []
+    last = telemetry.metrics[-1]
+    if abs(last.observed_at - context.incident.started_at) > timedelta(minutes=15):
+        return []
+    signals = {
+        RootCause.DATABASE_SATURATION: last.connection_pool_percent >= 95,
+        RootCause.DEPENDENCY_OUTAGE: any(
+            item.error_rate >= 0.2
+            and not (
+                item.service_name == "postgres" and last.connection_pool_percent >= 95
+            )
+            for item in telemetry.dependencies
+        ),
+        RootCause.CAPACITY: last.cpu_percent >= 95,
+        RootCause.MEMORY_LEAK: (
+            last.memory_percent >= 90
+            and last.memory_percent - telemetry.metrics[0].memory_percent >= 30
+        ),
+        RootCause.CONFIGURATION: last.config_errors > 0,
+        RootCause.FEATURE_FLAG: last.flag_errors > 0,
+        RootCause.WORKER_BACKLOG: last.queued_jobs >= 1000,
+        RootCause.RATE_LIMIT: last.rate_limited_requests >= 100,
+    }
+    return [cause for cause, known in signals.items() if known]

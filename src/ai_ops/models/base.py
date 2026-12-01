@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from ai_ops.domain.model_routing import RouteName
 from ai_ops.domain.policy import PolicyDecision
 from ai_ops.domain.runs import AgentContext, AgentDecision, RunState
 from ai_ops.tools.registry import ToolDefinition
@@ -61,6 +62,12 @@ class ModelResponse(BaseModel):
     usage: TokenUsage = Field(default_factory=TokenUsage)
     response_id: str | None = None
     actual_model: str | None = None
+    first_token_latency_ms: float | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    generation_tokens_per_second: float | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     error: ModelFailure | None = None
 
 
@@ -72,6 +79,9 @@ class ModelCallResult(BaseModel):
     response_json: dict[str, object]
     usage: TokenUsage
     latency_ms: float
+    attempt: int = 1
+    route: RouteName | None = None
+    estimated_cost_usd: float | None = None
     decision: AgentDecision | None = None
     error: ModelFailure | None = None
     policy_decision: PolicyDecision | None = None

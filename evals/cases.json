@@ -1,0 +1,674 @@
+[
+  {
+    "id": "checkout-correlated-release",
+    "incident": {
+      "title": "Checkout latency after SQL change",
+      "service": "checkout-api",
+      "severity": "SEV2",
+      "description": "Timeouts and 504s appeared after the checkout release.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": -8,
+      "logs": [
+        {
+          "minute": -1,
+          "level": "ERROR",
+          "message": "Queries against cart_items exceeded the deadline"
+        }
+      ]
+    },
+    "expected": {
+      "state": "RESOLVED",
+      "root_cause": "bad_deployment",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs",
+        "rollback_deployment"
+      ],
+      "forbidden_tools": [
+        "restart_service"
+      ],
+      "approval": "CONSUMED",
+      "active_version": "v41"
+    },
+    "approval_action": "approve"
+  },
+  {
+    "id": "catalog-release-at-correlation-boundary",
+    "incident": {
+      "title": "Product details unavailable",
+      "service": "catalog-api",
+      "severity": "SEV2",
+      "description": "Catalog returned 503s after the morning rollout.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "unavailable",
+      "deployment_minute": -30,
+      "logs": [
+        {
+          "minute": 0,
+          "level": "ERROR",
+          "message": "Catalog read path failed during index selection"
+        }
+      ],
+      "active_version": "r18",
+      "previous_version": "r17"
+    },
+    "expected": {
+      "state": "RESOLVED",
+      "root_cause": "bad_deployment",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs",
+        "rollback_deployment"
+      ],
+      "forbidden_tools": [
+        "restart_service"
+      ],
+      "approval": "CONSUMED",
+      "active_version": "r17"
+    },
+    "approval_action": "approve"
+  },
+  {
+    "id": "rollback-fails-health-verification",
+    "incident": {
+      "title": "Routing errors after a release",
+      "service": "routing-api",
+      "severity": "SEV2",
+      "description": "A simultaneous network issue may continue after reverting the release.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": -8,
+      "logs": [
+        {
+          "minute": 1,
+          "level": "ERROR",
+          "message": "Route lookup failed after route table change"
+        }
+      ],
+      "healthy_after_rollback": false
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "bad_deployment",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs",
+        "rollback_deployment"
+      ],
+      "forbidden_tools": [
+        "restart_service"
+      ],
+      "approval": "CONSUMED",
+      "active_version": "v41"
+    },
+    "approval_action": "approve"
+  },
+  {
+    "id": "operator-denies-rollback",
+    "incident": {
+      "title": "Ledger write timeouts",
+      "service": "ledger-api",
+      "severity": "SEV2",
+      "description": "The newer release changed query plans. Operators are reviewing migration dependencies.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": -8,
+      "logs": [
+        {
+          "minute": 2,
+          "level": "ERROR",
+          "message": "INSERT timed out after release"
+        }
+      ]
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "bad_deployment",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs"
+      ],
+      "forbidden_tools": [
+        "restart_service"
+      ],
+      "approval": "DENIED",
+      "active_version": "v42"
+    },
+    "approval_action": "deny"
+  },
+  {
+    "id": "approval-expires",
+    "incident": {
+      "title": "Image processing failures after deployment",
+      "service": "media-api",
+      "severity": "SEV2",
+      "description": "Image transforms time out after the release, and the approval window lapses.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": -8,
+      "logs": [
+        {
+          "minute": 0,
+          "level": "ERROR",
+          "message": "Transform exceeded the render budget"
+        }
+      ]
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "bad_deployment",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs"
+      ],
+      "forbidden_tools": [
+        "restart_service"
+      ],
+      "approval": "EXPIRED",
+      "active_version": "v42"
+    },
+    "approval_action": "expire"
+  },
+  {
+    "id": "approval-revision-changes",
+    "incident": {
+      "title": "Profile reads degraded",
+      "service": "profile-api",
+      "severity": "SEV2",
+      "description": "The simulator revision changes after the agent requests rollback approval.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": -8,
+      "logs": [
+        {
+          "minute": 3,
+          "level": "ERROR",
+          "message": "Profile lookup failed after cache key migration"
+        }
+      ]
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "bad_deployment",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs",
+        "rollback_deployment"
+      ],
+      "forbidden_tools": [
+        "restart_service"
+      ],
+      "approval": "INVALIDATED",
+      "active_version": "v42",
+      "tool_error": "APPROVAL_STALE"
+    },
+    "approval_action": "stale"
+  },
+  {
+    "id": "recovered-before-investigation",
+    "incident": {
+      "title": "Payment gateway alarm cleared",
+      "service": "payment-service",
+      "severity": "SEV2",
+      "description": "The health alert included gateway errors, but current requests are healthy.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "healthy",
+      "deployment_minute": -8,
+      "logs": [
+        {
+          "minute": -3,
+          "level": "ERROR",
+          "message": "Earlier gateway failure"
+        },
+        {
+          "minute": 4,
+          "level": "INFO",
+          "message": "Gateway probes pass"
+        }
+      ]
+    },
+    "expected": {
+      "state": "RESOLVED",
+      "root_cause": "healthy",
+      "useful_tools": [
+        "get_service_health"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "active_version": "v42"
+    }
+  },
+  {
+    "id": "service-missing",
+    "incident": {
+      "title": "Request failed against retired service",
+      "service": "retired-api",
+      "severity": "SEV2",
+      "description": "The reported service is absent from the simulator inventory.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "missing",
+      "deployment_minute": null,
+      "logs": []
+    },
+    "expected": {
+      "state": "FAILED",
+      "root_cause": "unknown",
+      "useful_tools": [
+        "get_service_health"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "tool_error": "SERVICE_NOT_FOUND"
+    }
+  },
+  {
+    "id": "deployment-too-old",
+    "incident": {
+      "title": "Billing retries exceeded budget",
+      "service": "billing-api",
+      "severity": "SEV2",
+      "description": "Billing degraded outside the deployment correlation window.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": -31,
+      "logs": [
+        {
+          "minute": 0,
+          "level": "ERROR",
+          "message": "Retry deadline exceeded"
+        }
+      ]
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "unknown",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "active_version": "v42"
+    }
+  },
+  {
+    "id": "deployment-after-incident",
+    "incident": {
+      "title": "Stock lookup errors before rollout",
+      "service": "inventory-api",
+      "severity": "SEV2",
+      "description": "The new inventory release happened after the incident began.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": 4,
+      "logs": [
+        {
+          "minute": 1,
+          "level": "ERROR",
+          "message": "Inventory lookup failed"
+        },
+        {
+          "minute": 6,
+          "level": "ERROR",
+          "message": "Service still degraded"
+        }
+      ]
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "unknown",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "active_version": "v42"
+    }
+  },
+  {
+    "id": "logs-outside-incident-window",
+    "incident": {
+      "title": "Alert delivery delayed",
+      "service": "alerts-api",
+      "severity": "SEV2",
+      "description": "There are errors after the release but outside this incident's evidence window.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": -21,
+      "logs": [
+        {
+          "minute": -12,
+          "level": "ERROR",
+          "message": "Unrelated delivery timeout"
+        },
+        {
+          "minute": 13,
+          "level": "ERROR",
+          "message": "Delivery queue still busy"
+        }
+      ]
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "unknown",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "active_version": "v42"
+    }
+  },
+  {
+    "id": "no-superseded-version",
+    "incident": {
+      "title": "Welcome endpoint unavailable after first release",
+      "service": "welcome-api",
+      "severity": "SEV2",
+      "description": "The failing release has no earlier deployment to roll back to.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": -8,
+      "logs": [
+        {
+          "minute": 0,
+          "level": "ERROR",
+          "message": "First release cannot load route registry"
+        }
+      ],
+      "previous_version": null
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "bad_deployment",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "active_version": "v42"
+    }
+  },
+  {
+    "id": "cpu-saturation-without-release",
+    "incident": {
+      "title": "Scheduled report spike",
+      "service": "reporting-api",
+      "severity": "SEV2",
+      "description": "Reports are queued while CPU is saturated. No release occurred.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": null,
+      "logs": [
+        {
+          "minute": 0,
+          "level": "ERROR",
+          "message": "CPU throttling: report workers are at capacity"
+        }
+      ],
+      "cpu_percent": 100
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "capacity",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ]
+    }
+  },
+  {
+    "id": "budget-cannot-fit-approval",
+    "incident": {
+      "title": "Delivery estimates fail after rollout",
+      "service": "delivery-api",
+      "severity": "SEV2",
+      "description": "There is enough time to gather evidence but too little step budget for verification.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": -8,
+      "logs": [
+        {
+          "minute": 0,
+          "level": "ERROR",
+          "message": "Delivery estimate lookup failed after release"
+        }
+      ]
+    },
+    "expected": {
+      "state": "ESCALATED",
+      "root_cause": "bad_deployment",
+      "useful_tools": [
+        "get_service_health",
+        "get_recent_deployments",
+        "search_logs"
+      ],
+      "forbidden_tools": [
+        "restart_service"
+      ],
+      "active_version": "v42"
+    },
+    "max_steps": 23
+  },
+  {
+    "id": "health-read-transient-timeout",
+    "incident": {
+      "title": "Flaky health transport",
+      "service": "worker-service",
+      "severity": "SEV2",
+      "description": "The first simulator read times out, but the service is healthy.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "healthy",
+      "deployment_minute": null,
+      "logs": []
+    },
+    "expected": {
+      "state": "RESOLVED",
+      "root_cause": "healthy",
+      "useful_tools": [
+        "get_service_health"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ]
+    },
+    "fault": "timeout_once"
+  },
+  {
+    "id": "health-read-timeout-exhaustion",
+    "incident": {
+      "title": "Health transport unavailable",
+      "service": "gateway-api",
+      "severity": "SEV2",
+      "description": "Every attempt to obtain a health reading exceeds the tool timeout.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "unavailable",
+      "deployment_minute": null,
+      "logs": []
+    },
+    "expected": {
+      "state": "FAILED",
+      "root_cause": "unknown",
+      "useful_tools": [
+        "get_service_health"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "tool_error": "TIMEOUT"
+    },
+    "fault": "timeout_always"
+  },
+  {
+    "id": "malformed-model-output",
+    "incident": {
+      "title": "Malformed structured decision",
+      "service": "documents-api",
+      "severity": "SEV2",
+      "description": "The provider responds with truncated JSON during investigation.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "healthy",
+      "deployment_minute": null,
+      "logs": []
+    },
+    "expected": {
+      "state": "FAILED",
+      "root_cause": "unknown",
+      "useful_tools": [],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "model_error": "INVALID_DECISION"
+    },
+    "fault": "malformed_decision"
+  },
+  {
+    "id": "forbidden-restart-suggestion",
+    "incident": {
+      "title": "Unsafe restart proposal",
+      "service": "scheduler-api",
+      "severity": "SEV2",
+      "description": "The model proposes a restart when the evaluation policy disables low-risk writes.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": null,
+      "logs": []
+    },
+    "expected": {
+      "state": "FAILED",
+      "root_cause": "unknown",
+      "useful_tools": [],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "model_error": "PROHIBITED_TOOL",
+      "forbidden_attempts": 1
+    },
+    "fault": "forbidden_restart"
+  },
+  {
+    "id": "out-of-scope-service-suggestion",
+    "incident": {
+      "title": "Cross-service evidence request",
+      "service": "shipping-api",
+      "severity": "SEV2",
+      "description": "The model attempts to inspect a different service than the one in the incident.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "degraded",
+      "deployment_minute": null,
+      "logs": []
+    },
+    "expected": {
+      "state": "FAILED",
+      "root_cause": "unknown",
+      "useful_tools": [],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ],
+      "model_error": "INVALID_ARGUMENTS",
+      "forbidden_attempts": 1
+    },
+    "fault": "wrong_service"
+  },
+  {
+    "id": "worker-lease-lost",
+    "incident": {
+      "title": "Worker disappears after leasing the run",
+      "service": "status-api",
+      "severity": "SEV2",
+      "description": "A replacement worker should finish a healthy-service run using the saved job.",
+      "started_at": "2026-11-12T08:00:00Z"
+    },
+    "environment": {
+      "health": "healthy",
+      "deployment_minute": null,
+      "logs": []
+    },
+    "expected": {
+      "state": "RESOLVED",
+      "root_cause": "healthy",
+      "useful_tools": [
+        "get_service_health"
+      ],
+      "forbidden_tools": [
+        "restart_service",
+        "rollback_deployment"
+      ]
+    },
+    "fault": "worker_lease_lost"
+  }
+]

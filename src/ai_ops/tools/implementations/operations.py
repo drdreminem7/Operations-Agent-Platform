@@ -8,6 +8,7 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_ops.simulator.environment import (
     Deployment,
@@ -62,7 +63,7 @@ class DeploymentOutput(BaseModel):
 class GetServiceHealth(Tool):
     metadata = ToolMetadata(
         name="get_service_health",
-        description="Read the service's health from the fixed simulator snapshot.",
+        description="Read the service's current simulated health.",
         retry_policy="READ_ONLY_IDEMPOTENT",
     )
     input_model = ServiceInput
@@ -71,9 +72,19 @@ class GetServiceHealth(Tool):
     def __init__(self, environment: SimulatorEnvironment) -> None:
         self.environment = environment
 
-    async def execute(self, arguments: BaseModel) -> object:
+    async def execute(
+        self, arguments: BaseModel, *, session: AsyncSession | None = None
+    ) -> object:
         data = ServiceInput.model_validate(arguments)
-        return self.environment.get_service(data.service_name).health
+        return (await self.environment.get_service(data.service_name, session)).health
+
+    async def execute_in_transaction(
+        self,
+        arguments: BaseModel,
+        session: AsyncSession,
+        expected_version: str | None = None,
+    ) -> object:
+        return await self.execute(arguments, session=session)
 
 
 class SearchLogs(Tool):
@@ -91,9 +102,11 @@ class SearchLogs(Tool):
     def __init__(self, environment: SimulatorEnvironment) -> None:
         self.environment = environment
 
-    async def execute(self, arguments: BaseModel) -> object:
+    async def execute(
+        self, arguments: BaseModel, *, session: AsyncSession | None = None
+    ) -> object:
         data = LogSearchInput.model_validate(arguments)
-        service = self.environment.get_service(data.service_name)
+        service = await self.environment.get_service(data.service_name, session)
         matches = sorted(
             (
                 entry
@@ -112,6 +125,14 @@ class SearchLogs(Tool):
             truncated=len(matches) > len(entries),
         )
 
+    async def execute_in_transaction(
+        self,
+        arguments: BaseModel,
+        session: AsyncSession,
+        expected_version: str | None = None,
+    ) -> object:
+        return await self.execute(arguments, session=session)
+
 
 class GetRecentDeployments(Tool):
     metadata = ToolMetadata(
@@ -125,13 +146,25 @@ class GetRecentDeployments(Tool):
     def __init__(self, environment: SimulatorEnvironment) -> None:
         self.environment = environment
 
-    async def execute(self, arguments: BaseModel) -> object:
+    async def execute(
+        self, arguments: BaseModel, *, session: AsyncSession | None = None
+    ) -> object:
         data = DeploymentInput.model_validate(arguments)
         deployments = sorted(
-            self.environment.get_service(data.service_name).deployments,
+            (
+                await self.environment.get_service(data.service_name, session)
+            ).deployments,
             key=lambda deployment: deployment.deployed_at,
             reverse=True,
         )
         return DeploymentOutput(
             service_name=data.service_name, deployments=deployments[: data.limit]
         )
+
+    async def execute_in_transaction(
+        self,
+        arguments: BaseModel,
+        session: AsyncSession,
+        expected_version: str | None = None,
+    ) -> object:
+        return await self.execute(arguments, session=session)

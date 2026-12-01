@@ -37,6 +37,8 @@ and model selection are frozen on each run. Milestone 7 persists action-specific
 approval requests and lets operators approve or deny them before execution.
 Milestone 8 verifies simulator recovery with a fresh health read, then commits
 the evidence and resolves the matching incident with the run.
+Milestone 9 persists simulator state and action results in PostgreSQL. A
+committed result can finalize its run step after a restart. [Failure recovery](failure-model.md)
 
 Incident requests follow this path:
 
@@ -102,6 +104,7 @@ run ends.
 The current tables are `incidents`, `agent_runs`, `run_steps`, and `tool_executions`.
 Migration 0004 also adds `model_calls`, linked to the planning run and step.
 Migration 0005 adds `approval_requests`.
+Migration 0006 adds `action_executions` and `simulator_services`.
 Runtime executions link to their run and step; direct operator tool requests have
 null links. See [runtime.md](runtime.md) and [failure-model.md](failure-model.md).
 

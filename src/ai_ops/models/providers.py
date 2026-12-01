@@ -3,6 +3,7 @@ from ai_ops.models.base import ModelErrorCode, ModelProvider, ModelProviderError
 from ai_ops.models.mock import MockModelProvider
 from ai_ops.models.ollama import OllamaModelProvider
 from ai_ops.models.openai import OpenAIModelProvider
+from ai_ops.models.vllm import VLLMProvider
 
 
 class ModelProviders:
@@ -15,6 +16,12 @@ class ModelProviders:
         if name == "ollama":
             return OllamaModelProvider(
                 str(self.settings.ollama_base_url), self.settings.model_timeout_seconds
+            )
+        if name == "vllm":
+            return VLLMProvider(
+                str(self.settings.vllm_base_url),
+                self.settings.vllm_api_key,
+                self.settings.model_timeout_seconds,
             )
         if (
             name == "openai"

@@ -1,0 +1,35 @@
+services:
+    api:
+        environment:
+            AI_OPS_TRACE_ENDPOINT: http://jaeger:4318/v1/traces
+
+    worker:
+        environment:
+            AI_OPS_TRACE_ENDPOINT: http://jaeger:4318/v1/traces
+
+    prometheus:
+        image: prom/prometheus:v3.5.0
+        ports:
+            - "127.0.0.1:9091:9090"
+        volumes:
+            - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+            - prometheus_data:/prometheus
+
+    grafana:
+        image: grafana/grafana:12.3.0
+        environment:
+            GF_AUTH_ANONYMOUS_ENABLED: "true"
+            GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+        ports:
+            - "127.0.0.1:3300:3000"
+        volumes:
+            - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+            - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+    jaeger:
+        image: jaegertracing/jaeger:2.23.0
+        ports:
+            - "127.0.0.1:16686:16686"
+
+volumes:
+    prometheus_data:

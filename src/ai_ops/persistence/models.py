@@ -81,6 +81,57 @@ class ToolExecution(Base):
     step_id: Mapped[UUID | None] = mapped_column(ForeignKey("run_steps.id"))
 
 
+class ActionExecution(Base):
+    __tablename__ = "action_executions"
+    __table_args__ = (
+        UniqueConstraint("run_id", "step_number", name="uq_action_executions_step"),
+        CheckConstraint("step_number > 0", name="ck_action_executions_step"),
+        CheckConstraint("attempts > 0", name="ck_action_executions_attempts"),
+        CheckConstraint(
+            "status IN ('STARTED', 'RETRYABLE', 'SUCCEEDED', 'FAILED', 'IN_DOUBT')",
+            name="ck_action_executions_status",
+        ),
+        CheckConstraint(
+            "(status = 'STARTED') = (result_json IS NULL)",
+            name="ck_action_executions_result",
+        ),
+        CheckConstraint(
+            "retry_policy IN ('READ_ONLY_IDEMPOTENT', 'WRITE_IDEMPOTENT', "
+            "'WRITE_NON_IDEMPOTENT', 'NO_RETRY')",
+            name="ck_action_executions_retry",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("agent_runs.id"))
+    step_number: Mapped[int]
+    tool_name: Mapped[str] = mapped_column(String(64))
+    arguments_json: Mapped[dict[str, object]] = mapped_column(JSONB)
+    approval_hash: Mapped[str | None] = mapped_column(String(64))
+    retry_policy: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16))
+    attempts: Mapped[int]
+    result_json: Mapped[dict[str, object] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.clock_timestamp(),
+    )
+
+
+class SimulatorService(Base):
+    __tablename__ = "simulator_services"
+
+    service_name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    generation: Mapped[UUID]
+    snapshot_json: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
 class AgentRun(Base):
     __tablename__ = "agent_runs"
     __table_args__ = (
@@ -122,6 +173,9 @@ class AgentRun(Base):
     status: Mapped[str] = mapped_column(String(16))
     sequence_number: Mapped[int] = mapped_column(default=0)
     max_steps: Mapped[int] = mapped_column(default=30)
+    budget_json: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    routing_json: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    simulator_scenario: Mapped[str | None] = mapped_column(String(32))
     model_provider: Mapped[str] = mapped_column(String(16), server_default="mock")
     model_name: Mapped[str] = mapped_column(
         String(100), server_default="deterministic-v1"
@@ -167,13 +221,17 @@ class ModelCall(Base):
             "status IN ('SUCCEEDED', 'FAILED')", name="ck_model_calls_status"
         ),
         CheckConstraint("latency_ms >= 0", name="ck_model_calls_latency"),
-        UniqueConstraint("step_id", name="uq_model_calls_step"),
+        CheckConstraint("attempt IN (1, 2)", name="ck_model_call_attempt"),
+        UniqueConstraint("step_id", "attempt", name="uq_model_calls_step_attempt"),
         Index("ix_model_calls_run_created", "run_id", "created_at"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     run_id: Mapped[UUID] = mapped_column(ForeignKey("agent_runs.id"))
     step_id: Mapped[UUID] = mapped_column(ForeignKey("run_steps.id"))
+    attempt: Mapped[int] = mapped_column(server_default="1")
+    route: Mapped[str | None] = mapped_column(String(12))
+    estimated_cost_usd: Mapped[float | None] = mapped_column(Float)
     provider: Mapped[str] = mapped_column(String(16))
     model_name: Mapped[str] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(16))
@@ -228,3 +286,33 @@ class ApprovalRequest(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RunJob(Base):
+    __tablename__ = "run_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('READY', 'LEASED', 'PAUSED', 'DONE', 'DEAD')",
+            name="ck_run_jobs_status",
+        ),
+        CheckConstraint("failures >= 0", name="ck_run_jobs_failures"),
+        CheckConstraint(
+            "(status = 'LEASED' AND lease_token IS NOT NULL "
+            "AND leased_until IS NOT NULL) "
+            "OR (status <> 'LEASED' AND lease_token IS NULL AND leased_until IS NULL)",
+            name="ck_run_jobs_lease",
+        ),
+        Index("ix_run_jobs_poll", "status", "available_at"),
+        Index("ix_run_jobs_expiry", "status", "leased_until"),
+    )
+
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("agent_runs.id"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(12), server_default="READY")
+    failures: Mapped[int] = mapped_column(server_default="0")
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    lease_token: Mapped[UUID | None]
+    leased_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(100))
+    traceparent: Mapped[str | None] = mapped_column(String(55))

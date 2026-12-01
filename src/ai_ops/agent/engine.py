@@ -4,22 +4,42 @@ from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ai_ops.agent.budgets import exhausted, model_limit, repeated, stored_budget
+from ai_ops.agent.routing import (
+    TRANSIENT,
+    ConfiguredProvider,
+    Route,
+    choose_routes,
+    estimate,
+)
 from ai_ops.agent.transitions import TERMINAL_STATES, status_for, validate_transition
 from ai_ops.config import Settings
 from ai_ops.domain.approvals import ApprovalGrant, ApprovalStatus, action_hash
 from ai_ops.domain.incidents import IncidentStatus
+from ai_ops.domain.model_routing import ModelRates, RoutingMode
 from ai_ops.domain.policy import PolicyOutcome
-from ai_ops.domain.runs import AgentDecision, IncidentSnapshot, RunState
+from ai_ops.domain.runs import AgentContext, AgentDecision, IncidentSnapshot, RunState
+from ai_ops.models.base import ModelCallResult
 from ai_ops.models.providers import ModelProviders
 from ai_ops.models.service import build_request, generate_decision
-from ai_ops.persistence.models import AgentRun, ApprovalRequest, Incident, RunStep
+from ai_ops.persistence.models import (
+    AgentRun,
+    ApprovalRequest,
+    Incident,
+    RunJob,
+    RunStep,
+)
 from ai_ops.persistence.repositories.approvals import ApprovalRepository
+from ai_ops.persistence.repositories.jobs import JobQueue
 from ai_ops.persistence.repositories.model_calls import ModelCallRepository
 from ai_ops.persistence.repositories.runs import RunRepository
 from ai_ops.persistence.repositories.tool_executions import ToolExecutionRepository
+from ai_ops.simulator.catalog import Scenario
+from ai_ops.telemetry import current_traceparent, event, span
 from ai_ops.tools.base import ToolErrorCode, ToolExecutionError, ToolResult
+from ai_ops.tools.dispatch import ActionDispatcher
 from ai_ops.tools.executor import ToolExecutor
 
 
@@ -47,15 +67,29 @@ class AgentEngine:
         session: AsyncSession,
         executor: ToolExecutor,
         providers: ModelProviders | None = None,
+        *,
+        action_sessions: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
         self.session = session
         self.executor = executor
         self.runs = RunRepository(session)
+        self.jobs = JobQueue(session)
         self.approvals = ApprovalRepository(session)
         self.providers = providers or ModelProviders(Settings())
+        self.dispatcher = (
+            ActionDispatcher(action_sessions, executor)
+            if action_sessions is not None
+            else None
+        )
 
     async def create(
-        self, incident_id: UUID, max_steps: int, provider_name: str | None = None
+        self,
+        incident_id: UUID,
+        max_steps: int,
+        provider_name: str | None = None,
+        *,
+        background: bool = False,
+        routing: RoutingMode = "fixed",
     ) -> AgentRun:
         selected = provider_name or self.providers.settings.model_provider
         self.providers.get(selected)
@@ -63,6 +97,7 @@ class AgentEngine:
         model_name = {
             "openai": settings.model_name,
             "ollama": settings.ollama_model,
+            "vllm": settings.vllm_model,
         }.get(selected, "deterministic-v1")
         async with self.session.begin():
             incident = await self.session.get(Incident, incident_id)
@@ -82,6 +117,11 @@ class AgentEngine:
                 status=status_for(RunState.NEW),
                 sequence_number=0,
                 max_steps=max_steps,
+                budget_json=settings.run_budget.model_dump(mode="json"),
+                simulator_scenario=settings.simulator_scenario,
+                routing_json=settings.model_routing.model_dump(mode="json")
+                if routing == "adaptive"
+                else None,
                 model_provider=selected,
                 model_name=model_name,
                 reasoning_effort=settings.model_reasoning_effort
@@ -90,6 +130,10 @@ class AgentEngine:
             )
             self.session.add(run)
             await self.session.flush()
+            if background:
+                self.session.add(
+                    RunJob(run_id=run.id, traceparent=current_traceparent())
+                )
             self.session.add(
                 RunStep(
                     run_id=run.id,
@@ -100,20 +144,49 @@ class AgentEngine:
                     reason="Run created from an immutable incident snapshot",
                     payload_json={
                         "provider": selected,
+                        "routing": routing,
                         "model": run.model_name,
                         "max_steps": max_steps,
+                        "limits": settings.run_budget.model_dump(mode="json"),
+                        "simulator_scenario": settings.simulator_scenario,
                     },
                 )
             )
             await self.session.flush()
             await self.session.refresh(run)
+        event(
+            "run.created",
+            run_id=str(run.id),
+            incident_id=str(incident_id),
+            model_name=run.model_name,
+        )
         return run
 
-    async def step(self, run_id: UUID, expected_sequence_number: int) -> AgentRun:
+    async def step(
+        self,
+        run_id: UUID,
+        expected_sequence_number: int,
+        *,
+        lease_token: UUID | None = None,
+    ) -> AgentRun:
+        with span("run.step") as operation:
+            operation.set_attribute("run.id", str(run_id))
+            return await self._step(run_id, expected_sequence_number, lease_token)
+
+    async def _step(
+        self, run_id: UUID, expected_sequence_number: int, lease_token: UUID | None
+    ) -> AgentRun:
         async with self.session.begin():
             run = await self.runs.get(run_id, lock=True)
             if run is None:
                 raise RunNotFoundError("Run not found")
+            job = await self.session.get(RunJob, run_id)
+            if job is not None and lease_token is None:
+                raise RunConflictError("This run is managed by the background worker")
+            if lease_token is not None and not await self.jobs.valid(
+                run_id, lease_token
+            ):
+                raise RunConflictError("Worker no longer owns the run lease")
             state = RunState(run.current_state)
             if state in TERMINAL_STATES:
                 raise RunConflictError("Terminal runs cannot advance")
@@ -121,6 +194,9 @@ class AgentEngine:
                 raise RunConflictError(
                     "Run has advanced; retrieve its current sequence number"
                 )
+            scenario = run.simulator_scenario or Scenario.BAD_DEPLOYMENT
+            if scenario != self.providers.settings.simulator_scenario:
+                raise RunConflictError("Run belongs to a different simulator scenario")
             approval = None
             if state in {
                 RunState.AWAITING_APPROVAL,
@@ -128,7 +204,14 @@ class AgentEngine:
                 RunState.EXECUTING,
             }:
                 approval = await self.approvals.open_for_run(run.id)
-            if approval is not None and datetime.now(UTC) >= approval.expires_at:
+            limit = await exhausted(self.session, run, state)
+            now = datetime.now(UTC)
+            if (
+                state != RunState.EXECUTING
+                and approval is not None
+                and now >= approval.expires_at
+                and approval.expires_at < stored_budget(run).deadline(run.created_at)
+            ):
                 approval.status = ApprovalStatus.EXPIRED
                 await self._transition(
                     run,
@@ -137,18 +220,18 @@ class AgentEngine:
                     "APPROVAL_EXPIRED",
                     {"approval_id": str(approval.id)},
                 )
-            elif state == RunState.AWAITING_APPROVAL:
-                raise RunConflictError("Run is awaiting a human approval decision")
-            elif run.sequence_number + 1 >= run.max_steps:
+            elif limit or run.sequence_number + 1 >= run.max_steps:
                 if approval is not None:
                     approval.status = ApprovalStatus.INVALIDATED
                 await self._transition(
                     run,
                     RunState.ESCALATED,
-                    "Step budget exhausted",
+                    limit or "Step budget exhausted",
                     "BUDGET_EXCEEDED",
                     {"approval_id": str(approval.id)} if approval else {},
                 )
+            elif state == RunState.AWAITING_APPROVAL:
+                raise RunConflictError("Run is awaiting a human approval decision")
             elif state == RunState.EXECUTING:
                 await self._execute_action(run, approval)
             else:
@@ -161,6 +244,8 @@ class AgentEngine:
         self,
         approval_id: UUID,
         decision: Literal[ApprovalStatus.APPROVED, ApprovalStatus.DENIED],
+        *,
+        actor_role: str = "local",
     ) -> ApprovalRequest:
         async with self.session.begin():
             run_id = await self.approvals.run_id(approval_id)
@@ -175,6 +260,10 @@ class AgentEngine:
                 or approval.status != ApprovalStatus.PENDING
             ):
                 raise RunConflictError("Approval request can no longer be decided")
+            if (
+                run.simulator_scenario or Scenario.BAD_DEPLOYMENT
+            ) != self.providers.settings.simulator_scenario:
+                raise RunConflictError("Run belongs to a different simulator scenario")
             now = datetime.now(UTC)
             if now >= approval.expires_at:
                 raise RunConflictError("Approval has expired")
@@ -210,8 +299,14 @@ class AgentEngine:
                 if approved
                 else "Operator denied the action",
                 "APPROVAL_GRANTED" if approved else "APPROVAL_DENIED",
-                {"approval_id": str(approval.id), "action_hash": approval.action_hash},
+                {
+                    "approval_id": str(approval.id),
+                    "action_hash": approval.action_hash,
+                    "actor_role": actor_role,
+                },
             )
+            await self.jobs.approval_decided(run.id, approved)
+        event("approval.decided", run_id=str(run_id), status=decision)
         return approval
 
     async def _request_approval(
@@ -228,8 +323,8 @@ class AgentEngine:
             )
         assert decision.tool_name is not None and decision.tool_arguments is not None
         try:
-            version = self.executor.approval_version(
-                decision.tool_name, decision.tool_arguments
+            version = await self.executor.approval_version(
+                decision.tool_name, decision.tool_arguments, self.session
             )
         except ToolExecutionError as error:
             return await self._transition(
@@ -240,7 +335,17 @@ class AgentEngine:
                 payload,
             )
         now = datetime.now(UTC)
-        expires_at = now + timedelta(minutes=15)
+        expires_at = min(
+            now + timedelta(minutes=15), stored_budget(run).deadline(run.created_at)
+        )
+        if expires_at <= now:
+            return await self._transition(
+                run,
+                RunState.ESCALATED,
+                "Elapsed time budget exhausted",
+                "BUDGET_EXCEEDED",
+                payload,
+            )
         approval_id = uuid4()
         digest = action_hash(
             run.id,
@@ -272,6 +377,16 @@ class AgentEngine:
                 expires_at=expires_at,
             )
         )
+        with span("approval.request") as operation:
+            operation.set_attribute("tool.name", decision.tool_name)
+            operation.set_attribute("approval.id", str(approval_id))
+            event(
+                "approval.requested",
+                run_id=str(run.id),
+                incident_id=str(run.incident_id),
+                step_id=str(step.id),
+                tool_name=decision.tool_name,
+            )
         return step
 
     async def _execute_action(
@@ -297,13 +412,15 @@ class AgentEngine:
                 {"approval_id": str(approval.id)} if approval else {},
             )
             return
-        result = await self.executor.execute(
+        assert self.dispatcher is not None
+        result = await self.dispatcher.dispatch(
+            run.id,
+            run.sequence_number + 1,
             decision.tool_name,
             decision.tool_arguments,
             incident_service=IncidentSnapshot.model_validate(
                 run.incident_snapshot_json
             ).service,
-            run_id=run.id,
             approval=approval_grant(approval) if approval else None,
         )
         payload: dict[str, object] = {"tool_result": result.model_dump(mode="json")}
@@ -325,11 +442,21 @@ class AgentEngine:
             else:
                 approval.status = ApprovalStatus.CONSUMED
                 approval.consumed_at = datetime.now(UTC)
-        if approval is not None and code in blocked:
+        if code == ToolErrorCode.EXECUTION_IN_DOUBT:
             step = await self._transition(
                 run,
                 RunState.ESCALATED,
-                f"Approved action blocked: {code}",
+                "Execution outcome is uncertain and needs operator review",
+                "EXECUTION_IN_DOUBT",
+                payload,
+            )
+        elif approval is not None and code in blocked:
+            step = await self._transition(
+                run,
+                RunState.ESCALATED,
+                "Approval expired"
+                if code == ToolErrorCode.APPROVAL_EXPIRED
+                else f"Approved action blocked: {code}",
                 "APPROVAL_BLOCKED",
                 payload,
             )
@@ -349,8 +476,13 @@ class AgentEngine:
     async def _verify_rollback(self, run: AgentRun, rollback: ToolResult) -> None:
         snapshot = IncidentSnapshot.model_validate(run.incident_snapshot_json)
         arguments: dict[str, object] = {"service_name": snapshot.service}
-        health = await self.executor.execute(
-            "get_service_health", arguments, incident_service=snapshot.service
+        assert self.dispatcher is not None
+        health = await self.dispatcher.dispatch(
+            run.id,
+            run.sequence_number + 1,
+            "get_service_health",
+            arguments,
+            incident_service=snapshot.service,
         )
         payload: dict[str, object] = {
             "rollback_execution_id": str(rollback.execution_id),
@@ -406,24 +538,28 @@ class AgentEngine:
             )
         elif state == RunState.PLAN:
             context = await self.runs.context(run)
-            request = build_request(
-                context,
-                self.executor.registry,
-                run.model_name,
-                run.reasoning_effort,
-                run.max_steps - run.sequence_number,
-                self.providers.settings.model_max_output_tokens,
-                policy=self.executor.policy,
-            )
-            call = await generate_decision(
-                self.providers.get(run.model_provider),
-                run.model_provider,
-                request,
-                self.executor.registry,
-                self.providers.settings.model_timeout_seconds,
-                policy=self.executor.policy,
-            )
+            primary, fallback = choose_routes(run, context)
+            calls = [await self._invoke_model(run, context, primary)]
+            first = calls[0]
+            limit = None
+            if (
+                fallback is not None
+                and first.error is not None
+                and first.error.code in TRANSIENT
+            ):
+                limit = (
+                    "Elapsed time budget exhausted"
+                    if datetime.now(UTC) >= stored_budget(run).deadline(run.created_at)
+                    else await model_limit(self.session, run, first)
+                )
+                if limit is None:
+                    calls.append(
+                        await self._invoke_model(run, context, fallback, attempt=2)
+                    )
+            call = calls[-1]
             payload: dict[str, object] = {"model_call_id": str(call.id)}
+            if len(calls) > 1:
+                payload["model_attempt_ids"] = [str(item.id) for item in calls]
             if call.policy_decision is not None:
                 payload["policy_decision"] = call.policy_decision.model_dump(
                     mode="json"
@@ -434,16 +570,28 @@ class AgentEngine:
                     payload["error"] = call.error.model_dump(mode="json")
                 step = await self._transition(
                     run,
-                    RunState.FAILED,
-                    f"Model decision failed: {error_code}",
-                    "DECISION_FAILED",
+                    RunState.ESCALATED if limit else RunState.FAILED,
+                    limit or f"Model decision failed: {error_code}",
+                    "BUDGET_EXCEEDED" if limit else "DECISION_FAILED",
                     payload,
                 )
-                await ModelCallRepository(self.session).record(call, run.id, step.id)
+                with span("persistence.model_call"):
+                    for item in calls:
+                        await ModelCallRepository(self.session).record(
+                            item, run.id, step.id
+                        )
                 return
             decision = call.decision
             payload["decision"] = decision.model_dump(mode="json")
-            if (
+            if await repeated(self.session, run, self.executor.registry, decision):
+                step = await self._transition(
+                    run,
+                    RunState.ESCALATED,
+                    "Repeated action limit exhausted",
+                    "REPEATED_ACTION",
+                    payload,
+                )
+            elif (
                 call.policy_decision is not None
                 and call.policy_decision.outcome == PolicyOutcome.REQUIRE_APPROVAL
             ):
@@ -465,7 +613,11 @@ class AgentEngine:
                     "ACTION_SELECTED",
                     payload,
                 )
-            await ModelCallRepository(self.session).record(call, run.id, step.id)
+            with span("persistence.model_call"):
+                for item in calls:
+                    await ModelCallRepository(self.session).record(
+                        item, run.id, step.id
+                    )
         elif state == RunState.ACTION_SELECTED:
             await self._transition(
                 run,
@@ -508,7 +660,13 @@ class AgentEngine:
                     {},
                 )
             elif latest.tool_name == "rollback_deployment":
-                await self._verify_rollback(run, latest)
+                limit = await exhausted(self.session, run, state, verify_tool=True)
+                if limit is None:
+                    await self._verify_rollback(run, latest)
+                else:
+                    await self._transition(
+                        run, RunState.ESCALATED, limit, "BUDGET_EXCEEDED", {}
+                    )
             else:
                 await self._transition(
                     run,
@@ -517,6 +675,59 @@ class AgentEngine:
                     "VERIFIED",
                     {},
                 )
+
+    async def _invoke_model(
+        self, run: AgentRun, context: AgentContext, route: Route, *, attempt: int = 1
+    ) -> ModelCallResult:
+        target = route.target
+        settings = self.providers.settings
+        request = build_request(
+            context,
+            self.executor.registry,
+            target.model_name,
+            target.reasoning_effort,
+            run.max_steps - run.sequence_number,
+            settings.model_max_output_tokens,
+            policy=self.executor.policy,
+        )
+        with span("model.call") as operation:
+            operation.set_attribute("model.name", target.model_name)
+            operation.set_attribute("model.provider", target.provider)
+            operation.set_attribute("model.route", route.name)
+            call = await generate_decision(
+                ConfiguredProvider(self.providers, target.provider),
+                target.provider,
+                request,
+                self.executor.registry,
+                settings.model_timeout_seconds,
+                policy=self.executor.policy,
+            )
+            if call.error:
+                operation.set_attribute("error.code", call.error.code)
+            event(
+                "model.completed",
+                run_id=str(run.id),
+                incident_id=str(run.incident_id),
+                model_name=target.model_name,
+                error_code=call.error.code if call.error else None,
+                status="FAILED" if call.error else "SUCCEEDED",
+            )
+        rates = target.rates
+        budget = stored_budget(run)
+        if route.name == "fixed" and budget.max_estimated_cost_usd is not None:
+            rates = ModelRates(
+                input_per_million=budget.input_cost_per_million,
+                output_per_million=budget.output_cost_per_million,
+            )
+        return call.model_copy(
+            update={
+                "route": route.name,
+                "attempt": attempt,
+                "estimated_cost_usd": estimate(
+                    rates, call.usage.input_tokens, call.usage.output_tokens
+                ),
+            }
+        )
 
     async def _transition(
         self,
@@ -544,6 +755,16 @@ class AgentEngine:
             reason=reason,
             payload_json=payload,
         )
-        self.session.add(step)
-        await self.session.flush()
+        with span("persistence.step") as operation:
+            operation.set_attribute("run.state", after)
+            self.session.add(step)
+            await self.session.flush()
+            operation.set_attribute("step.id", str(step.id))
+        event(
+            "run.transition",
+            run_id=str(run.id),
+            incident_id=str(run.incident_id),
+            step_id=str(step.id),
+            status=after,
+        )
         return step

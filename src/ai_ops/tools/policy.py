@@ -1,4 +1,5 @@
 from ai_ops.domain.policy import PolicyDecision, PolicyOutcome, PolicyRule
+from ai_ops.telemetry import event, span
 from ai_ops.tools.base import PermissionLevel, ToolMetadata
 
 
@@ -12,6 +13,26 @@ class PolicyEngine:
         *,
         service: str | None = None,
         arguments: dict[str, object] | None = None,
+    ) -> PolicyDecision:
+        with span("policy.evaluate") as operation:
+            decision = self._evaluate(metadata, service, arguments)
+            operation.set_attribute("policy.outcome", decision.outcome)
+            operation.set_attribute("policy.rule", decision.rule)
+            if metadata is not None:
+                operation.set_attribute("tool.name", metadata.name)
+            event(
+                "policy.evaluated",
+                tool_name=metadata.name if metadata else None,
+                status=decision.outcome,
+                error_code=decision.rule,
+            )
+            return decision
+
+    def _evaluate(
+        self,
+        metadata: ToolMetadata | None,
+        service: str | None,
+        arguments: dict[str, object] | None,
     ) -> PolicyDecision:
         if metadata is None:
             return PolicyDecision(

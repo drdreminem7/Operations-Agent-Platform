@@ -1,81 +1,89 @@
-# Current Failure Model
+# Durable execution and failure recovery
 
-## Step transaction
+Milestone 9 persists each invoked run action under an ID derived from the run
+UUID and the step it is trying to finish. The journal binds that ID to the
+tool, arguments, and approval hash. The regular step endpoint resumes an
+interrupted run with its current `expected_sequence_number`.
 
-Each runtime step locks a run, checks its expected sequence, reconstructs any
-required context, and commits the new state and history together. Tool steps also
-commit their linked execution record in that transaction.
+## Transaction boundaries
 
-| Failure point | Database result | On retry |
+1. The request locks the run row and checks the expected sequence. It
+   commits a `STARTED` action row on a separate connection before dispatch.
+2. An action transaction invokes the tool. For bundled simulator writes,
+   the simulator change and journal result commit together. A failed tool
+   result rolls back its savepoint, then the journal saves the failure.
+3. The run transaction consumes any approval, links the saved tool result
+   to the run's step, and advances the state. For a healthy recovery check
+   it also resolves the incident.
+
+The run uses PostgreSQL `FOR NO KEY UPDATE`. That serializes advancing and
+deciding the run while permitting the journal's foreign key reference to the
+run. An independent connection pool serves the action transactions. Each
+simulator write locks its service row and checks the approved revision again.
+
+## Crash windows
+
+| Interruption | Durable state | Next request |
 | --- | --- | --- |
-| Before transaction or row lock | No changes | Same expected sequence can advance |
-| After selecting a decision but before commit | Decision/transition roll back | Decision is recomputed |
-| After committing ACTION_SELECTED or EXECUTING | Pending action survives | Another process can read and advance it |
-| During a tool read | Transaction can roll back if process dies | Read may execute again |
-| After tool returns, before commit | Tool outcome and state may be absent | Read may execute again |
-| After database commit, before HTTP response | State/history are already durable | Old expected sequence gets 409; retrieve current state |
-| During execution-record persistence | State, step, and execution roll back together | Retrying repeats the read |
+| Before the action marker commits | The run still points to the pending step. | Create the marker and dispatch. |
+| After the marker, before tool invocation | `STARTED`, with no result. | The same action ID may replay under its retry policy. |
+| During the tool or before its outcome commits | `STARTED`. A PostgreSQL simulator write in that transaction rolls back. | Replay permitted operations. Escalate uncertain ones. |
+| After the action transaction commits, during the run transition or tool history write | The journal has the final result. The run still needs to advance. | Reuse the result and finalize the run without invoking the tool again. |
+| After the run transaction commits, before the response arrives | The sequence, history, and approval consumption are committed. | The old sequence gets HTTP 409. Fetch the run to continue. |
 
-Reads are safe to repeat. A restart, if explicitly enabled, increments an
-in-memory counter that can outlive a failed database commit. High-risk rollback
-requires a current approval. Provider failures end the run as FAILED
-with a sanitized reason. Handled tool failures are recorded on the transition to
-VERIFY, then the next step ends the run as FAILED. A client disconnect or database
-failure may instead abort the transaction; it is not silently converted to success.
+A successful rollback committed before a crash stays visible after API
+restart. The saved result can finalize an approved action even if its approval
+expires after execution. A new invocation still requires a valid approval
+and matching simulator generation and revision. Approvals created before
+the upgrade may refer to the old in-memory generation and fail that check.
 
-## Concurrency
+## Retry rules
 
-Requests on the same run serialize using a PostgreSQL row lock. Stale and duplicate
-requests return 409. Independent runs can progress separately. There is no job
-queue, lease, heartbeat, distributed scheduling, or automatic crash resume yet.
+| Tool retry class | Examples | Handling |
+| --- | --- | --- |
+| `READ_ONLY_IDEMPOTENT` | Service health, deployments, and logs | Replay an interrupted attempt or a timeout under the same ID. |
+| `WRITE_IDEMPOTENT` | PostgreSQL simulator rollback | Replay an interrupted uncommitted transaction, or reuse the atomically committed result. |
+| `WRITE_NON_IDEMPOTENT` | Restart counter | An interrupted attempt moves to `IN_DOUBT` and the run escalates for review. |
+| `NO_RETRY` | Default for a tool without a retry contract | An interrupted attempt moves to `IN_DOUBT`. |
 
-## Guarantees and limits
+Replayable actions get up to three attempts. A handled timeout that can be
+retried leaves the run sequence unchanged, saves `RETRYABLE`, and returns
+HTTP 503. Validation, policy, stale approval, and other returned failures
+are saved as final results. The API resumes on an explicit step request.
+Milestone 10 covers scheduling and workers.
 
-Committed state and history survive application restarts. A pending decision is
-stored with its arguments. Incident edits cannot silently alter that snapshot.
-Every committed transition has one ordered step, and each runtime tool result is
-linked to its run and step. A step budget bounds investigation length.
+## Inspect and reproduce
 
-Execution is not exactly once. A crash can leave an unrecorded invocation.
-High-risk execution requires action-specific approval, and durable side effects
-need idempotency and recovery protocols. The run lock spans the tool call, which
-fits short simulator calls. Timeouts rely on cooperative async cancellation.
+`GET /runs/{id}/action-executions` shows the journal ID, target step,
+arguments, retry policy, status, attempts, and result. Before finalization,
+the journal may already have the result while
+`GET /tool-executions/{id}` still returns 404. After finalization both refer
+to the same result.
 
-## Model calls
+```bash
+AI_OPS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/ai_ops \
+  uv run pytest -q tests/integration/test_durable_execution.py
+```
 
-Milestone 5 persists planning calls and their transitions atomically. Provider
-refusals, malformed decisions, invalid/prohibited tool requests, rate limits,
-timeouts, and transport errors are recorded as model-call failures and end the run
-as FAILED. Missing provider configuration returns 503 without advancing the run.
-Provider/model selection remains pinned when a run resumes.
+The tests interrupt dispatch before invocation, during the tool, before
+journal persistence, during the run transition and history write, and
+after the final commit. They also exercise bounded timeouts and refusing to
+replay an uncertain restart.
 
-Cloud model calls are external effects with billing consequences. If the provider
-processed a request but the process dies or the database commit fails, there may
-be no local record despite incurred usage. A manual step retry may bill again.
-Likewise, client timeout cannot prove that the provider did no work. There is no
-automatic provider retry or fallback. Model calls currently hold the run lock and
-transaction until their bounded deadline and persistence complete. Durable call
-recovery and spending limits remain future work.
+## Limits outside the simulator
 
-## Approval decisions
+The simulator effect and its result share a PostgreSQL transaction. A real
+remote action cannot participate in that transaction. Such adapters need a
+provider idempotency key and a way to reconcile outcomes, or a deduplication
+protocol such as a transactional outbox and inbox. An interrupted action
+could still have an unknown outcome.
 
-The run lock serializes approval creation, approve and deny requests, and
-execution. An approval expires after 15 minutes, including the time between
-operator approval and execution. The action hash binds the exact arguments and
-the simulator revision. Expiry, changed arguments, and changed simulator
-state block execution. An API restart restores the fixture and changes the
-simulator process identifier.
+The journal covers run actions. An independent request to the direct tool
+API commits simulator state and its audit record together. Each new direct
+request counts as a new invocation, including when a client resends a
+request after losing its response.
 
-The database commits the consumed approval, run step, and tool result together.
-If a simulator rollback succeeds before that commit fails, the revision
-invalidation prevents repeating the same rollback with the old approval.
-The database cannot reconstruct the unrecorded simulator result. See
-[approvals.md](approvals.md).
-
-## Recovery verification
-
-The post-rollback health read, final transition, tool record, and incident
-status update are committed together. If that commit fails, a retry takes
-another health reading. If the simulator reset between rollback and
-verification, the check sees the initial degraded checkout fixture and
-escalates instead of closing the incident from earlier evidence.
+Model calls still happen in the run transaction. A cloud model request can
+be billed even if the response or database transaction is lost. Retrying
+that planning step can call and bill the provider again. The tool journal
+does not cover that billing boundary.

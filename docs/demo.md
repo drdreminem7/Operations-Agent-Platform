@@ -1,11 +1,10 @@
-# Milestones 0–8 Demo
+# Milestones 0–9 Demo
 
 ## Start
 
-Run Docker Desktop, then:
+Start Docker Desktop and run these commands from the repository root.
 
 ```bash
-cd /Users/harryalta/Desktop/Projects/OperationsAgentPlatform
 uv sync --locked --all-groups
 docker compose up --build -d --wait
 docker compose ps
@@ -120,6 +119,10 @@ takes a fresh health reading, and resolves the run and incident at sequence 23.
 The recorded run includes the planning calls, approval, tool results, and
 final incident state. [Recorded checkout demo](demo-v0.1.0.md)
 
+The active simulator version now persists across API restart. After a successful
+rollback, use a fresh development database or the isolated integration tests
+to demonstrate the degraded checkout scenario again. [Failure recovery demo](failure-model.md#inspect-and-reproduce)
+
 Compare the other outcomes:
 
 ```bash
@@ -140,9 +143,10 @@ For a slower presentation, use Swagger UI at /docs:
 4. Repeat using each response's sequence_number. Inspect pending_decision when
    the state is ACTION_SELECTED or EXECUTING.
 5. GET /runs/{id}/steps shows the whole history and tool-result payloads.
-6. Restart the API during a read in EXECUTING, then use GET /runs/{id} and step
-   again. The pending read survives the restart. Approvals also remain in the
-   database, but the new simulator process invalidates their execution.
+6. Restart the API while a run is at EXECUTING. Fetch the current run and resume
+   at its current sequence. The pending action and any saved result survive.
+   The simulator's persisted revision keeps an approval valid until it expires
+   or the target service changes.
 7. After termination, another step request returns 409.
 
 To finish a manually started run through the script:

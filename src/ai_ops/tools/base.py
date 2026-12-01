@@ -5,6 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_ops.domain.policy import PolicyDecision
 
@@ -25,8 +26,12 @@ class ToolMetadata(BaseModel):
     side_effects: bool = False
     approval_required: bool = False
     timeout_seconds: float = Field(default=2, gt=0, le=30)
-    retry_policy: Literal["NO_RETRY", "READ_ONLY_IDEMPOTENT"] = "NO_RETRY"
-    idempotency_policy: Literal["READ_ONLY", "UNSPECIFIED"] = "READ_ONLY"
+    retry_policy: Literal[
+        "NO_RETRY", "READ_ONLY_IDEMPOTENT", "WRITE_IDEMPOTENT", "WRITE_NON_IDEMPOTENT"
+    ] = "NO_RETRY"
+    idempotency_policy: Literal["READ_ONLY", "DURABLE_ACTION", "UNSPECIFIED"] = (
+        "READ_ONLY"
+    )
 
 
 class ToolErrorCode(StrEnum):
@@ -41,6 +46,8 @@ class ToolErrorCode(StrEnum):
     APPROVAL_EXPIRED = "APPROVAL_EXPIRED"
     APPROVAL_MISMATCH = "APPROVAL_MISMATCH"
     APPROVAL_STALE = "APPROVAL_STALE"
+    EXECUTION_IN_DOUBT = "EXECUTION_IN_DOUBT"
+    RETRY_EXHAUSTED = "RETRY_EXHAUSTED"
 
 
 class ToolFailure(BaseModel):
@@ -75,8 +82,18 @@ class Tool(ABC):
     def validate_input(self, arguments: dict[str, object]) -> BaseModel:
         return self.input_model.model_validate(arguments)
 
-    def approval_version(self, arguments: BaseModel) -> str | None:
+    async def approval_version(
+        self, arguments: BaseModel, session: AsyncSession | None = None
+    ) -> str | None:
         return None
+
+    async def execute_in_transaction(
+        self,
+        arguments: BaseModel,
+        session: AsyncSession,
+        expected_version: str | None = None,
+    ) -> object:
+        return await self.execute(arguments)
 
     @abstractmethod
     async def execute(self, arguments: BaseModel) -> object:

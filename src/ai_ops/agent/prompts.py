@@ -1,6 +1,7 @@
 import json
 from typing import Any
 
+from ai_ops.domain.runs import RootCause
 from ai_ops.models.base import ModelRequest
 from ai_ops.tools.registry import ToolDefinition
 
@@ -17,6 +18,8 @@ INSTRUCTIONS = (
     "successful tool call. If health is healthy, the application verifies resolution. "
     "Use the incident timeline, not today's clock. Log timestamps must include a "
     "timezone. Provide a brief evidence-grounded reason, not private reasoning. "
+    "Set root_cause to an evidence-supported category when you can make a diagnosis. "
+    "Use unknown if evidence is inconclusive, or null while gathering evidence. "
     "For ESCALATE, set tool_name and tool_arguments to null. "
     "For CALL_TOOL, supply all arguments in that tool's argument schema branch, "
     "including defaults for optional input arguments."
@@ -43,6 +46,7 @@ def decision_schema(tools: list[ToolDefinition]) -> dict[str, object]:
         "additionalProperties": False,
         "properties": {
             "decision_type": {"type": "string", "enum": ["CALL_TOOL", "ESCALATE"]},
+            "root_cause": {"type": ["string", "null"], "enum": [*RootCause, None]},
             "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
             "tool_name": {
                 "type": ["string", "null"],
@@ -58,7 +62,13 @@ def decision_schema(tools: list[ToolDefinition]) -> dict[str, object]:
                 ]
             },
         },
-        "required": ["decision_type", "reason", "tool_name", "tool_arguments"],
+        "required": [
+            "decision_type",
+            "root_cause",
+            "reason",
+            "tool_name",
+            "tool_arguments",
+        ],
     }
 
 

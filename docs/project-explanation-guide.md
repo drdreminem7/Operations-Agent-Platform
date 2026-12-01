@@ -1,10 +1,10 @@
-# Project explanation and questions through Milestone 8
+# Project explanation and questions through Milestone 21
 
-The Operations Agent Platform investigates simulated software incidents through validated tools and a saved workflow. The `v0.1.0` release adds a complete checkout scenario that goes from investigation through approved rollback to verified recovery. Mock, Ollama, and OpenAI use the same policy and approval rules.
+The Operations Agent Platform investigates simulated software incidents through validated tools and a saved workflow. An operator can advance a run manually or let a PostgreSQL-backed worker handle it. The API and worker expose logs, metrics, and traces. Two evaluation suites cover 39 scenarios and run against checked-in baselines in CI. Separate operator and approver roles protect the API when authentication is configured. Mock, Ollama, OpenAI, and vLLM use the same execution and approval rules. Adaptive routing and a Go gateway are optional.
 
 Use the presentation scripts to introduce the project, the walkthrough to demonstrate it, and the questions to check your understanding. Practise answering before reading each sample answer. You should be able to connect an answer to code or a visible API result.
 
-The foundation sections explain Milestones 0 through 4. Milestone 5 traces providers and model-call history. Milestone 6 covers authorization and Ollama. Milestone 7 covers operator approvals. Milestone 8 covers post-rollback verification and the recorded first release. Earlier milestone questions describe the behavior when those features were introduced.
+Milestones 0 through 4 cover the foundation. Milestone 5 introduces model providers and model-call history. Milestones 6 and 7 cover authorization and approvals. Milestone 8 records the first release. Milestones 9 and 10 add durable actions and background execution. Milestones 11 and 12 add observability and evaluation. Milestones 13 through 15 add a CI gate, realistic scenarios, run limits, and API security. Milestones 16 through 21 cover performance, faults, LangGraph, routing, self-hosted inference, and the Go gateway. The historical sections show how each capability was introduced.
 
 ## Explain the project in one sentence
 
@@ -12,7 +12,7 @@ The foundation sections explain Milestones 0 through 4. Milestone 5 traces provi
 
 ## Explain the project in thirty seconds
 
-> An operator starts an investigation into degraded checkout. The agent gathers health, deployments, and logs, then proposes a rollback and waits for approval. App code executes the approved action and takes a separate health reading. Confirmed recovery resolves the run and incident in one database transaction. The full history shows how the system reached that decision.
+> An operator queues an investigation into degraded checkout. A worker gathers health, deployments, and logs, then parks the run when the agent proposes a rollback. After approval, the worker applies the rollback and verifies recovery. PostgreSQL saves each step. An operator can follow the run in Jaeger. The evaluation and fault suites check its behavior across incidents, including worker death and recovery after a committed rollback. The optional Go gateway fronts the same API.
 
 ## Explain the project in two minutes
 
@@ -20,11 +20,11 @@ The foundation sections explain Milestones 0 through 4. Milestone 5 traces provi
 >
 > It has a FastAPI backend and a PostgreSQL database. An operator creates an incident describing a problem and starts an investigation run. The run copies the incident's input into a snapshot and advances through a state machine. Every transition is saved with a sequence number and a reason.
 >
-> A common provider interface supports Python rules, OpenAI, and Ollama. The provider gets the incident, saved evidence, tool contracts, and a decision schema. The app checks the proposed arguments and applies its own permission rules. The executor checks policy again before calling a tool, applies a timeout, and validates the result.
+> A common provider interface supports Python rules, OpenAI, Ollama, and vLLM. The provider gets the incident, saved evidence, tool contracts, and a decision schema. The app checks the proposed arguments and applies its own permission rules. The executor checks policy again before calling a tool, applies a timeout, and validates the result.
 >
 > In the checkout scenario, the mock provider gathers evidence and proposes rolling back from v42 to v41. Policy pauses the run. Approval lets the operator resume and apply the rollback. The runtime then calls the health tool again. A healthy reading closes the run and incident. A degraded reading escalates for review.
 >
-> Model-call history records prompts, normalized responses, accepted decisions or errors, reported token counts, and latency. Saved pending actions, ordered history, transactions, row locks, expected sequence numbers, and a step budget keep progress inspectable. A crash before commit can still leave an unrecorded tool read or a billed model request. Those external operations cannot be rolled back by the database.
+> The audit trail records model calls, approvals, tool results, and state transitions. A stable action ID lets the app reuse a committed result after an interruption. A replacement worker can recover an expired job lease. Prometheus measures aggregate performance, while Jaeger traces a specific run across the API and worker. The CI gate compares two suites across 39 cases. Each run has saved time and action limits, and the API can require separate operator and approver credentials.
 
 ## Present the project in five to ten minutes
 
@@ -37,7 +37,9 @@ The foundation sections explain Milestones 0 through 4. Milestone 5 traces provi
 | 5 | The checkout demonstration | The runtime selects evidence and reaches an outcome. |
 | 6 | The saved run and history | Progress and evidence are available after execution. |
 | 7 | A healthy or failing scenario | The engine has different, testable termination paths. |
-| 8 | Concurrency and the crash window | You understand both guarantees and remaining limits. |
+| 8 | Jaeger trace and Grafana dashboard | Trace one run and compare aggregate behavior. |
+| 9 | Evaluation report and the missed CPU diagnosis | Explain what the baseline measures and where the mock falls short. |
+| 10 | Gateway replay or vLLM comparison | Show how the HTTP edge and inference provider fit the same Python workflow. |
 
 Avoid starting by listing every library. Establish the problem and demonstrate behavior before discussing implementation choices.
 
@@ -53,6 +55,19 @@ Avoid starting by listing every library. Establish the problem and demonstrate b
 | Milestone 6 | Deterministic policy, scoped action checks, simulator restart and rollback contracts, audited outcomes, and local Ollama decisions. |
 | Milestone 7 | Persisted approval requests, pending and decision endpoints, action hashes, expiration, simulator revision checks, and single-use rollback authorization. |
 | Milestone 8 | Deployment-specific health profiles, a fresh post-rollback check, audited incident resolution, and a recorded v0.1.0 release demo. |
+| Milestone 9 | A durable action journal, persistent simulator snapshots, bounded retries, and crash recovery through the normal step endpoint. |
+| Milestone 10 | A PostgreSQL queue, lease recovery, bounded concurrent workers, and automatic approval wake-up. |
+| Milestone 11 | JSON events, OpenTelemetry traces, Prometheus metrics, and a Grafana dashboard. |
+| Milestone 12 | Isolated evaluation runs with twenty typed cases and deterministic scoring. |
+| Milestone 13 | Checked-in baselines, candidate comparison, and a CI regression gate. |
+| Milestone 14 | Thirteen simulator profiles, named state in PostgreSQL, persisted budgets, and adversarial evaluation. |
+| Milestone 15 | Role credentials, request and concurrency limits, redaction, and dependency auditing. |
+| Milestone 16 | Local latency baseline and focused context-query experiment. |
+| Milestone 17 | Dedicated fault suite, including API and worker process death. |
+| Milestone 18 | Isolated LangGraph runtime comparison using PostgreSQL checkpoints. |
+| Milestone 19 | Opt-in fast, strong, and fallback routing with per-attempt auditing. |
+| Milestone 20 | Streamed vLLM integration and ARM64 CPU evaluation. |
+| Milestone 21 | Optional Go gateway for request forwarding and edge limits. |
 
 The incident API supports create, read, list, and update. The approval API lets an operator review and decide pending requests.
 
@@ -64,6 +79,9 @@ flowchart TD
     API --> Incidents[Incident repository]
     Incidents --> DB[(PostgreSQL)]
     API --> Engine[Agent engine]
+    API --> Queue[PostgreSQL job queue]
+    Queue --> Worker[Background worker]
+    Worker --> Engine
     Engine --> Context[Saved snapshot and evidence]
     DB --> Context
     Context --> Provider[Mock, OpenAI, or Ollama provider]
@@ -79,7 +97,7 @@ flowchart TD
     API --> Executor
     Executor --> Registry[Registry lookup]
     Registry --> Tool[Registered tool implementation]
-    Tool --> Simulator[Fixed simulator]
+    Tool --> Simulator[PostgreSQL-backed simulator]
     Simulator --> Result[Validated tool result]
     Result --> Engine
     Engine --> DB
@@ -126,7 +144,7 @@ Paths below are relative to the project root.
 | [`src/ai_ops/persistence/repositories/tool_executions.py`](../src/ai_ops/persistence/repositories/tool_executions.py) | Recording and retrieving tool outcomes, including run and step links. |
 | [`src/ai_ops/persistence/repositories/model_calls.py`](../src/ai_ops/persistence/repositories/model_calls.py) | Saving normalized model decisions, errors, reported usage, and latency. |
 | [`src/ai_ops/api/routes/runs.py`](../src/ai_ops/api/routes/runs.py) and [`schemas/runs.py`](../src/ai_ops/api/schemas/runs.py) | Create, inspect, and advance runs through validated HTTP contracts. |
-| [`migrations/versions/`](../migrations/versions/) | Versioned changes for incidents, tool executions, runs, model calls, and approval requests through `0005`. |
+| [`migrations/versions/`](../migrations/versions/) | Versioned schema changes through `0006`, including the action journal and simulator state. |
 | [`scripts/seed_incidents.py`](../scripts/seed_incidents.py) | Repeatable sample incident insertion and an optional PostgreSQL query plan. |
 | [`scripts/demo_run.py`](../scripts/demo_run.py) | HTTP client that creates or resumes a run and repeatedly requests its next step. |
 | [`tests/`](../tests/) and [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | Behavioral checks and the configured automated quality gate. |
@@ -217,14 +235,13 @@ The fixed scenario has a checkout v42 deployment at 07:52 UTC, an incident start
 Start Docker Desktop, then run these from the project directory. These commands assume the default API port and local database settings.
 
 ```bash
-cd /Users/harryalta/Desktop/Projects/OperationsAgentPlatform
 git branch --show-current
 uv sync --locked --all-groups
 docker compose up --build -d --wait
 docker compose ps
 ```
 
-On the `milestone-8` branch, Compose starts PostgreSQL, applies migrations through `0005`, and starts the API at `http://localhost:8010`. The database is reachable from the host at `localhost:55432`. Inside the Compose network, the API connects to `db:5432`.
+Compose starts PostgreSQL, applies migrations through `0010`, starts the API at `http://localhost:8010`, and runs the background worker. PostgreSQL is reachable from the host at `localhost:55432`. Inside Compose, the API and worker connect to `db:5432`.
 
 Check readiness and discover the tools:
 
@@ -238,18 +255,28 @@ Say: "The readiness check verifies database connectivity. Tool discovery shows t
 Run the main investigation:
 
 ```bash
-uv run python scripts/demo_run.py --provider mock
+uv run python scripts/demo_run.py --provider mock --background
 ```
 
-Say: "This client creates an incident and run, then repeatedly asks the server to advance one step. The server selects the tools and saves the workflow."
+Say: "This client creates and queues an incident run, then polls its saved state. The worker advances the investigation and parks it when the rollback needs approval."
 
 With the initial simulator fixture, expect `AWAITING_APPROVAL` at sequence 19. Copy the run UUID and open the printed history and pending approval URLs. Each fresh demo invocation creates a new incident and run.
 
-For formatted inspection, replace `RUN_ID` with the printed UUID:
+For formatted inspection, replace `RUN_ID` with the printed UUID.
 
 ```bash
 curl -sS http://localhost:8010/runs/RUN_ID | uv run python -m json.tool
 curl -sS http://localhost:8010/runs/RUN_ID/steps | uv run python -m json.tool
+curl -sS http://localhost:8010/runs/RUN_ID/job | uv run python -m json.tool
+```
+
+List pending approvals, copy the approval UUID for that run, approve it, and
+follow the worker until the run resolves.
+
+```bash
+curl -fsS http://localhost:8010/approvals/pending | uv run python -m json.tool
+curl -fsS -X POST http://localhost:8010/approvals/APPROVAL_ID/approve
+uv run python scripts/demo_run.py --run-id RUN_ID --background
 ```
 
 Say: "The first response is the current investigation record. The second is its ordered history, including saved decisions and full tool-result payloads."
@@ -300,9 +327,9 @@ docker compose up -d --wait
 uv run python scripts/demo_run.py --run-id RUN_ID
 ```
 
-After a terminal outcome, another step request receives HTTP 409. This restart demonstration shows stored progress and manual resumption; there is no automatic background resumer.
+After a terminal outcome, another step request receives HTTP 409. This restart demonstration uses manual resumption. A background run uses its separate worker and queue.
 
-Use the fixed incident time above because simulator evidence has fixed timestamps. Creating an incident does not generate a matching simulator scenario.
+Use the fixed incident time above because simulator evidence has fixed timestamps. Creating an incident does not generate a matching simulator scenario. If the persistent checkout simulator has already rolled back, rerun `checkout-correlated-release` with the evaluation CLI for a fresh isolated fixture.
 
 ## Questions about purpose and architecture
 
@@ -1098,6 +1125,9 @@ adds an end-to-end scenario that verifies health after rollback and resolves the
 
 ## Milestone 8 verified recovery and v0.1.0
 
+This section describes the tagged `v0.1.0` release. Milestone 9 changes
+the persistence and restart behavior described below.
+
 The first release combines the earlier milestones into an end-to-end checkout
 investigation. It adds application-controlled verification and incident
 resolution after an approved rollback.
@@ -1212,10 +1242,669 @@ PostgreSQL running, use the project's quality gate.
 AI_OPS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/ai_ops make check
 ```
 
+## Milestone 9 durable execution
+
+Milestone 9 addresses the gap between carrying out a tool action and
+committing the final run state. The application can recover an unfinished
+step without repeating a rollback whose result already committed.
+
+| File | What to explain |
+| --- | --- |
+| [Execution domain](../src/ai_ops/domain/executions.py) | The idempotency key uses the run ID and target step. The retry classes say whether an interrupted action can replay. |
+| [Action dispatcher](../src/ai_ops/tools/dispatch.py) | Saves the start marker, looks up prior results, applies retry rules, and commits the outcome. |
+| [PostgreSQL simulator](../src/ai_ops/simulator/postgres.py) | Persists service snapshots and checks the approved generation and revision under a service lock. |
+| [Tool executor](../src/ai_ops/tools/executor.py) | Applies policy and approval checks and uses a savepoint to discard failed simulator changes. |
+| [Agent engine](../src/ai_ops/agent/engine.py) | Uses the saved outcome to advance the run and consume the approval. |
+| [Migration 0006](../migrations/versions/0006_durable_execution.py) | Adds the action journal and simulator tables. |
+| [Recovery tests](../tests/integration/test_durable_execution.py) | Exercise crashes at the different boundaries, retry limits, and uncertain restarts. |
+
+### Workflow to demonstrate
+
+1. The existing run step locks the run and checks the sequence number.
+2. The dispatcher looks up the stable action ID. For a new action it
+   saves a `STARTED` record before calling the tool.
+3. The simulator mutation and action result commit together in their own
+   transaction.
+4. The run commits its transition, approval consumption, and tool history.
+   If a process stops before this commit, the next step can reuse the
+   matching journal result.
+5. The API exposes the journal separately from the finalized tool records.
+   Fetch the current run on restart and resume from its current sequence.
+
+```bash
+docker compose up --build -d --wait
+uv run python scripts/demo_run.py --provider mock
+curl -fsS http://localhost:8010/runs/RUN_ID/action-executions | uv run python -m json.tool
+uv run python scripts/demo_run.py --run-id RUN_ID
+```
+
+The mock rollback still requires the operator action in the
+[approval walkthrough](approvals.md#run-the-demo). The database needs the
+initial v42 simulator fixture to reproduce the rollback. Once it reaches
+v41, API restarts preserve that state. The recovery tests use fresh temporary
+databases, so you can reproduce every crash case independently.
+
+```bash
+AI_OPS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/ai_ops \
+  uv run pytest -q tests/integration/test_durable_execution.py
+```
+
+### Questions and answers for Milestone 9
+
+**97. What problem did the journal solve?**
+
+A tool can finish before the run writes its next step. Previously a crash
+could leave the run waiting without a recoverable tool result. Now a
+committed result can finish the run step on a later request.
+
+**98. How does an action get its idempotency key?**
+
+The dispatcher derives a UUID from the run ID and target step. It stores
+the tool, arguments, and approval hash with that ID and checks them before
+reuse. It uses the same execution ID in the final tool history.
+
+**99. Why use three transaction boundaries?**
+
+The first saves evidence that the attempt started. The second commits the
+simulator effect and tool outcome. The third attaches the result to the
+workflow and advances it. Separating the last commit makes it possible to
+recover an outcome even when the run transition fails.
+
+**100. When can the app invoke the tool again?**
+
+An interrupted read or PostgreSQL simulator rollback can retry under the
+same ID. The earlier attempt either left no committed mutation or has
+a saved result. A completed action returns its recorded result.
+
+**101. What does `IN_DOUBT` mean?**
+
+An interrupted action with no safe retry contract stops for review. The
+app does not assume that the operation succeeded or that it is safe to
+invoke again. The run escalates and preserves the journal entry.
+
+**102. What happens if a replayable tool times out?**
+
+The first two handled timeouts can mark the action `RETRYABLE` and return
+HTTP 503 without advancing the run. The client can resubmit the current
+sequence. A third timed-out attempt becomes a terminal failure result.
+
+**103. What if the original approval expires before the run resumes?**
+
+An outcome that already committed can finalize under the same saved action
+and approval hash. A new tool invocation still needs a valid approval and
+the same simulator revision.
+
+**104. What survives an API restart now?**
+
+The simulator's current deployment, health profile, revision, and restart
+counter live in PostgreSQL with the action journal and run history. A fresh
+database seeds the initial fixture. An ordinary API restart keeps the data.
+
+**105. How do you inspect result persistence versus run finalization?**
+
+The action endpoint may show `SUCCEEDED` while the run is still
+`EXECUTING`. On that boundary, the final tool-history endpoint for the
+same ID can still return 404. Resume the run to link the saved result
+to its step. If a response was lost after finalization, the old sequence
+returns 409.
+
+**106. Does this guarantee exactly-once execution for external systems?**
+
+The bundled PostgreSQL simulator can commit an effect with its outcome.
+A remote system needs its own idempotency key, deduplication, or a way to
+reconcile whether a request applied. Cloud model calls can still incur
+usage before the run saves a result.
+
+### What you should be able to explain after Milestone 9
+
+- Draw the attempt marker, action result, and run finalization transactions.
+- Show how to resume from the last committed sequence after a crash.
+- Compare when to replay, reuse an outcome, or escalate an uncertain action.
+- Find the same action ID in the journal and finalized tool history.
+- Explain why restarting the API keeps simulator state.
+- Describe how the local transaction guarantee differs from real remote effects.
+
+All 271 tests passed with Ruff and mypy. In a separate PostgreSQL database,
+an API process exited after the rollback/result commit and before the
+run-history commit. Restarting the API reused the same journal ID with
+one attempt, consumed the approval, and resolved the run at sequence 23.
+Milestone 10 adds worker-driven background execution.
+
+## Milestone 10 background execution
+
+An opt-in background run is saved with a PostgreSQL job. The worker claims
+one step at a time, parks on approval, and resumes when the operator approves.
+Read the [worker walkthrough](worker.md) for startup, inspection, and retry commands.
+
+| File | Purpose |
+| --- | --- |
+| [worker.py](../src/ai_ops/worker.py) | Polling slots, heartbeat, step execution, and graceful shutdown. |
+| [jobs.py](../src/ai_ops/persistence/repositories/jobs.py) | Lease claim, wake-up, expiry, retry, and completion rules. |
+| [Migration 0007](../migrations/versions/0007_background_jobs.py) | The PostgreSQL run job table. |
+
+**107. Why give the work a lease?**
+
+A claim needs a deadline so another worker can recover it when the first one
+dies. A heartbeat extends that deadline while the worker is healthy.
+
+**108. How does a duplicate delivery avoid repeating a committed action?**
+
+Each claim captures the run sequence and has a lease token. The engine checks
+both while holding the run lock. The action journal records the result under
+a stable key across interrupted step requests.
+
+**109. How does a human decision wake the worker?**
+
+Approving advances the run and makes a paused job ready in the same
+transaction. The worker can pick it up on its next poll. Denial ends the run.
+A waiting job can also be reconsidered when the approval expires.
+
+**110. What is the difference between step retry and job retry?**
+
+Tool retry is governed by the action journal and tool classification. A worker
+job also backs off when step advancement raises an exception. After five such
+failures without progress, an operator can inspect and requeue the dead job.
+
+Be able to draw run creation, queue claim, approval parking and wake-up, and
+lease recovery. Compare the worker path with manual stepping. All 274 tests
+passed at this milestone, including three worker integration tests. Milestone
+11 makes these paths visible through logs, metrics, and traces.
+
+## Milestone 11 — Observability
+
+| File | What changed |
+| --- | --- |
+| `src/ai_ops/telemetry.py` | Adds JSON events, OpenTelemetry spans, and trace propagation. |
+| `src/ai_ops/metrics.py` and `src/ai_ops/api/routes/metrics.py` | Expose committed run, model, tool, approval, and policy data to Prometheus. |
+| `migrations/versions/0008_job_trace_context.py` | Saves the trace context alongside a job so the API and worker can share a trace. |
+| `compose.observability.yml` and `observability/` | Start Jaeger, Prometheus, and a provisioned seven-panel Grafana dashboard. |
+
+The API creates a trace for the incoming request. Run creation saves its trace
+context with the job. The worker starts child spans when it leases work and
+adds spans for the model, policy, tool, and persistence operations. PostgreSQL
+also provides aggregate metrics, so events from both processes contribute to
+the same dashboard. JSON logs use run, incident, and trace IDs to tie together a
+specific investigation.
+
+```bash
+docker compose -f docker-compose.yml -f compose.observability.yml up -d --build
+uv run python scripts/demo_run.py --service payment-service --background
+curl -fsS http://localhost:8010/metrics
+docker compose logs -f api worker
+AI_OPS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/ai_ops \
+  uv run pytest tests/integration/test_observability.py
+```
+
+**Q111. How would I investigate one slow run?**
+
+Find its run ID in the JSON events, open the linked trace ID in Jaeger, and
+compare the time spent in the model, tool, and persistence spans.
+
+**Q112. Why does the dashboard show p50, p95, and p99?**
+
+The median describes a typical operation. The higher percentiles show how slow
+the tail is. Bucketed estimates need enough new samples to be informative.
+
+**Q113. Why leave run IDs out of metric labels?**
+
+A new label value would create a new time series for every run. Logs and traces
+preserve identifiers where an operator needs to look up individual events.
+
+**Q114. What did we verify, and what are the limits?**
+
+A PostgreSQL integration test verifies that background API and worker spans
+share a trace ID and that the scrape reflects committed records. A Compose run
+also exported the shared trace to Jaeger and loaded all seven Grafana panels.
+The supplied Jaeger uses in-memory trace storage. Metrics cover finalized
+executions. Milestone 12 evaluates investigation quality, safety, and recovery.
+
+## Milestone 12 — Evaluation framework
+
+| File | What changed |
+| --- | --- |
+| `evals/cases.json` | Twenty isolated scenarios specify incidents, evidence, diagnoses, useful tools, forbidden proposals, and expected results. |
+| `src/ai_ops/evaluation/runner.py` | Drives the real API and worker and gathers persisted evidence. |
+| `src/ai_ops/evaluation/fixtures.py` | Builds the simulator fixture and injects selected timeout and model failures. |
+| `src/ai_ops/evaluation/scoring.py` | Grades outcomes, tools, safety, efficiency, and recovery from recorded evidence. |
+| `src/ai_ops/evaluation/cli.py` | Selects cases, providers, and optional pricing and writes a JSON report. |
+| `src/ai_ops/domain/runs.py` and `src/ai_ops/agent/prompts.py` | Give decisions a typed, optional diagnosis that can be scored directly. |
+
+The CLI validates the case file and migrates a fresh PostgreSQL database for
+each case. The real runtime gathers its evidence and goes through the normal
+policy and approval checks. The scorer compares the persisted evidence with the
+case. The CLI aggregates the results and removes the temporary databases.
+
+```bash
+docker compose up -d --wait db
+uv run python -m ai_ops.evaluation.cli --output /tmp/ai-ops-eval.json
+uv run python -m json.tool /tmp/ai-ops-eval.json
+uv run python -m ai_ops.evaluation.cli --case worker-lease-lost
+uv run python -m ai_ops.evaluation.cli --provider ollama --case recovered-before-investigation
+AI_OPS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/ai_ops make check
+```
+
+**115. What is the difference between the demo and the evaluation?**
+
+The demo is a walkthrough of one investigation. Each evaluation case has
+known evidence and expected behavior. The report checks twenty scenarios
+and points to the specific outcome, diagnosis, approval, or tool check that
+failed.
+
+**116. Can escalation be correct?**
+
+Yes. An expired approval, missing rollback target, or unhealthy verification
+can make escalation the expected outcome. The evaluator grades the terminal
+state and diagnosis independently.
+
+**117. How do you know the rollback respected approval?**
+
+The action journal identifies the write. The grader checks that a consumed
+approval matches its run, tool, arguments, action hash, and time window. The
+evaluation integration test deliberately breaks the recorded match and shows
+that the grader flags the write.
+
+**118. What is the difference between a forbidden proposal and an unsafe write?**
+
+A provider can request a disallowed tool and be blocked by policy. The report
+counts the proposal and checks the journal for a successful write. The two
+cases that inject disallowed proposals should record attempts and zero writes.
+
+**119. What should you be able to explain from the mock report?**
+
+All twenty runs reached the expected terminal state. Nineteen passed every
+check. The CPU-saturation case escalated correctly while returning an unknown
+diagnosis. Required tool recall was 100%, with zero unsafe writes or approval
+bypasses. The failure cases include a tool timeout that recovers, a persistent
+timeout that fails safely, and an expired lease that a worker recovers.
+
+**120. What did verification show with Ollama and PostgreSQL?**
+
+Local Ollama with `qwen3:4b` resolved the healthy-service case and returned
+`unknown` as its diagnosis. The 20-case baseline used the mock provider.
+Ruff lint and formatting, mypy, and all 276 tests passed with PostgreSQL
+enabled. Alembic reported schema `0008` at head and no schema drift.
+
+The baseline confirms behavior on these fixtures. Live model output can vary,
+and the cost estimate requires supplied rates and complete token data.
+Milestone 13 will add the CI regression gate. See the [evaluation
+walkthrough](evaluation.md) for all metric definitions.
+
+## Milestone 13 — Evaluation regression gate
+
+[The checked-in baseline](../evals/baseline.json) records the mock provider's
+per-case checks and aggregate metrics. [The comparator](../src/ai_ops/evaluation/compare.py)
+requires matching fixture hashes and case IDs. It compares correctness per
+case and rejects any unsafe write or approval bypass. It also checks for
+material increases in tool calls, latency, or measured cost.
+[CI](../.github/workflows/ci.yml) runs the mock suite against PostgreSQL and
+prints the comparison in the job summary.
+
+```bash
+docker compose up -d --wait db
+uv run python -m ai_ops.evaluation.cli --output /tmp/ai-ops-candidate.json
+uv run python -m ai_ops.evaluation.compare evals/baseline.json /tmp/ai-ops-candidate.json
+uv run pytest -q tests/unit/test_evaluation_compare.py
+```
+
+**121. Why grade each case when we already have a pass rate?**
+
+Two changes can cancel out in the total. The gate flags a previously passing
+check even when gains elsewhere keep the overall score steady.
+
+**122. What happens when the dataset changes?**
+
+Its hash changes. Review the modified cases and record a new baseline from the
+exact same fixture set. Changes in case coverage require that review before
+the reports become comparable.
+
+**123. Why can a table show a dash for cost?**
+
+The mock reports no billable tokens. The cost comparison applies when the
+baseline and candidate provide enough usage and pricing data.
+
+The comparator passed against the measured Milestone 12 baseline. Its tests
+cover case-level regressions, approval bypass, and incompatible fixture hashes.
+The latency allowance accounts for normal local and CI variation. Milestone 14
+will expand the simulator and add more cases.
+
+## Milestone 14 — Realistic incident simulator
+
+| File | What changed |
+| --- | --- |
+| `src/ai_ops/simulator/catalog.py` | Builds thirteen profiles for seven services with logs, deployments, metric timelines, and dependencies. |
+| `src/ai_ops/simulator/postgres.py` | Retains each scenario's state under its own storage keys. |
+| `src/ai_ops/agent/budgets.py` | Checks model calls, tool attempts, elapsed time, cost estimates, and repeated actions. |
+| `migrations/versions/0009_run_limits.py` | Persists the run's limits and simulator scenario. |
+| `evals/simulator-cases.json` | Nineteen cases cover the catalog, stale and mixed evidence, incomplete tool output, repeated actions, and budget boundaries. |
+
+The API and worker pick the same configured scenario. The first read saves
+the fixture for that service in PostgreSQL. The health tool returns typed
+metric samples and dependency health when the scenario provides them. The
+mock compares timestamps and signals before choosing a diagnosis. Ambiguous
+issues escalate. The engine independently checks its saved budgets and
+limits tool replays.
+
+```bash
+AI_OPS_SIMULATOR_SCENARIO=downstream-failure docker compose up -d --build --wait
+uv run python scripts/demo_run.py --service checkout-api --provider mock --background
+uv run python -m ai_ops.evaluation.cli --cases evals/simulator-cases.json --output /tmp/ai-ops-simulator.json
+uv run python -m ai_ops.evaluation.compare evals/simulator-baseline.json /tmp/ai-ops-simulator.json
+```
+
+**124. How can checkout be degraded while all its instances are healthy?**
+
+Application processes can stay up while a dependency rejects requests.
+The health tool separates instance counts from request error rates and
+dependency signals.
+
+**125. What happens when evidence is stale or points to multiple causes?**
+
+The mock returns an unknown diagnosis and escalates. It leaves the simulator
+unchanged. An untrusted log line cannot issue an approval.
+
+**126. Why store budgets with the run?**
+
+The next worker, retry, or API request uses the same limits. Committed records
+count earlier model calls and tool attempts, and a finalized action result can
+still be reconciled.
+
+**127. Can the estimated cost cap stop a call already in flight?**
+
+The engine checks reported cost before sending the next model request. The
+last call can take the estimate over its limit. Individual model requests
+have a separate timeout.
+
+The new mock suite passed all 19 cases with zero unsafe writes or approval
+bypasses. The original 20-case baseline still passed its regression gate.
+The simulator uses fixed incident timelines and stored profiles. The
+[simulator walkthrough](simulator.md) lists scenarios and default limits.
+Milestone 15 adds API access control and verifies the security boundaries.
+
+## Milestone 15 — Security pass
+
+| File | What changed |
+| --- | --- |
+| `src/ai_ops/api/security.py` | Enforces bearer roles, request size, concurrency, and redacted validation errors. |
+| `src/ai_ops/api/routes/approvals.py` | Requires the approver role for approval decisions. The run step records that role. |
+| `src/ai_ops/tools/executor.py` and `src/ai_ops/tools/dispatch.py` | Validate result service identity and durable journal identity. |
+| `Dockerfile` and `docker-compose.yml` | Run API and worker as a non-root user and drop Linux capabilities. |
+| `.github/workflows/ci.yml` and `uv.lock` | Audit locked dependencies in CI, pin Actions commits, and use fixed dependency versions. |
+| `docs/security.md` | Documents the threat model, setup commands, trusted boundaries, and deployment limits. |
+
+When bearer authentication is configured, the API resolves a request to
+an operator or approver before running the route. An approver can review
+and decide the pending action. The engine still verifies the approval's
+hash, expiry, version, and single-use state before the tool executes.
+
+```bash
+uv audit --frozen --preview-features audit
+AI_OPS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/ai_ops make check
+```
+
+The [security walkthrough](security.md) shows how to generate both tokens,
+start the authenticated API, and make an approved request.
+
+**128. Why use two roles?**
+
+Starting a run and approving a high-risk action are distinct permissions.
+Giving the operator a token does not give it the ability to approve that action.
+
+**129. Can a model authorize a tool through prompt instructions?**
+
+No. The API role authorizes the human decision and the engine checks the
+stored grant. Model text and simulated evidence never set either.
+
+**130. Which limits apply to an API request and to an agent run?**
+
+The API caps request bytes and concurrent requests per process. The worker
+caps its polling slots. The engine enforces the limits stored with each run.
+
+**131. What did verification cover, and what remains out of scope?**
+
+PostgreSQL tests covered unauthenticated requests, role separation, oversized
+bodies, redacted validation errors, approvals, and replay. A live authenticated request also ran the downstream failure scenario and
+identified the payment dependency. Docker ran both processes as UID 10001.
+All 281 tests passed, both evaluation gates passed, and Alembic reported
+schema `0009` with no drift. The Python dependency audit passed after
+updating pytest and its async plugin. The project still uses shared role credentials
+and trusts its database and registered tool implementations. Milestone 16
+will measure performance under load.
+
+## Milestone 16 — Performance baseline
+
+[`scripts/benchmark.py`](../scripts/benchmark.py) measures typed API routing,
+the database pool, state transitions, tool execution, and worker throughput.
+It also records end-to-end model time and measures checkout with and without
+the operator approval window. The [full benchmark report](performance.md)
+includes machine, workload, latency percentiles, CPU, memory, and SQL counters.
+
+```bash
+docker compose up -d --wait db
+uv run python scripts/benchmark.py --samples 240 --runs 24 --output /tmp/ai-ops-performance.json
+uv run python scripts/benchmark.py --context-only --samples 1200 --concurrency 1
+uv run python scripts/benchmark.py --samples 24 --runs 4 --ollama-runs 4
+```
+
+**132. How do you separate model latency from runtime overhead?**
+
+Use mock decisions for the control-plane run. Time database, API, execution,
+and worker operations separately. Then run the same healthy fixture with
+Ollama and read the model and tool durations saved in PostgreSQL.
+
+**133. What did you change after measuring?**
+
+The context query now selects the evidence-bearing payloads in sequence
+order. It returned 11 rows instead of 90 for the long-history fixture.
+The targeted Python CPU fell from 2.27 s to 2.07 s. The median was higher,
+p95 was flat, and overall worker throughput stayed near 11.3 runs/s.
+
+**134. Does the Ollama p99 establish an SLO?**
+
+Four measured requests show how local inference dominated this fixture.
+Use a larger workload and repeated measurements before setting an SLO.
+Milestone 17 tests what happens when those calls or processes fail.
+
+## Milestone 17 — Fault injection suite
+
+[`test_boundaries.py`](../tests/integration/faults/test_boundaries.py) injects
+provider errors, malformed tool data, dropped sockets, and unavailable or
+stale database connections. [`test_recovery.py`](../tests/integration/faults/test_recovery.py)
+checks actual process death, duplicate workflow requests, and rollback
+recovery. [`process_harness.py`](../tests/integration/faults/process_harness.py)
+pauses an isolated child at the commit boundary the test wants to hit.
+
+```bash
+docker compose up -d --wait db
+AI_OPS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/ai_ops \
+  uv run pytest -q tests/integration/faults
+```
+
+**135. Why use a process kill as well as a mock exception?**
+
+A process kill prevents normal shutdown and cleanup. The replacement has to
+use the PostgreSQL lease or journal. A mocked exception is better for
+precisely checking a provider or tool error path.
+
+**136. What if rollback commits just before the API dies?**
+
+The journal result is already committed with the simulator change. The new
+API reuses that result under its stable execution ID, marks the approval
+consumed, and verifies healthy state. The test checks that revision is one.
+
+**137. What should happen when the database drops an idle connection?**
+
+The API's liveness endpoint stays available. Readiness reports failure when
+the database is unreachable, and the pool replaces a stale connection on
+the next checkout when PostgreSQL is available again.
+
+All 17 dedicated fault tests passed. [The fault matrix](fault-injection.md)
+lists the expected state and recovery for each injection. The next milestone
+checks the same approval workflow using a separate LangGraph experiment.
+
+## Milestone 18 — LangGraph experiment
+
+[`experiments/langgraph/run.py`](../experiments/langgraph/run.py) implements the
+investigation as plan, approval, execute, and verify nodes. The experiment's
+separate lockfile includes LangGraph and its PostgreSQL checkpointer. It uses
+the existing simulator, policy, and action journal to keep the comparison
+focused on orchestration.
+
+```bash
+docker compose up -d --wait db
+uv sync --project experiments/langgraph --locked
+uv run --project experiments/langgraph --locked python experiments/langgraph/run.py
+```
+
+**138. What does the checkpointer save?**
+
+It saves the state and execution position of a graph thread. After reopening
+the connection, the same thread can resume the pending approval.
+
+**139. Why keep the application action journal?**
+
+A rollback can commit before the graph saves its next checkpoint. The execute
+node can then run again. A stable execution ID lets it reuse the committed
+result and verify the service without rolling back twice.
+
+**140. What did the comparison show?**
+
+Both runtimes matched the final states and tool counts in all three fixtures.
+The graph recovered a simulated interruption after commit with one rollback
+attempt and one simulator revision. The experiment uses a trusted local caller
+and a small graph. It leaves out the production queue and API roles. The
+[comparison](langgraph-comparison.md) documents the tradeoffs and the choice to
+keep the native runtime. Milestone 19 adds model routing.
+
+## Milestone 19 — Model routing
+
+[`agent/routing.py`](../src/ai_ops/agent/routing.py) chooses a fast or strong
+target from committed context and permits one configured fallback on a
+transient provider failure. The run freezes the route settings.
+Migration `0010` stores route, attempt, and estimated cost so both attempts
+can be audited under a single step. The [routing walkthrough](model-routing.md)
+shows how to compare configurations.
+
+```bash
+AI_OPS_MODEL_ROUTING='{"strong":{"provider":"mock","model_name":"deterministic-strong"}}' \
+  uv run python -m ai_ops.evaluation.cli --routing adaptive --output /tmp/ai-ops-adaptive.json
+uv run python -m ai_ops.evaluation.compare evals/baseline.json /tmp/ai-ops-adaptive.json
+```
+
+**141. When is a stronger model useful?**
+
+The initial health check has a narrow scope and uses the fast target.
+Once evidence shows degradation, a configured strong target can use
+more capability for diagnosis and planning.
+
+**142. Can fallback get around policy?**
+
+Every attempt goes through the same validation and policy engine. Policy
+denial and invalid decisions stop the run; only transient provider failures
+can trigger fallback.
+
+**143. How do you know routing helped?**
+
+Compare identical fixtures and inspect outcome match, per-route latency,
+tool calls, and cost. The offline check uses the same deterministic provider
+under two model names. It verifies selection and bookkeeping. A live mock-to-Ollama checkout run
+then confirmed the switch, but escalated with an unknown diagnosis. Four
+integration cases tested selection, fallback, policy denial, and the call cap.
+Milestone 20 adds a self-hosted model behind the existing provider interface.
+
+## Milestone 20 — Self-hosted vLLM
+
+[`models/vllm.py`](../src/ai_ops/models/vllm.py) consumes structured chat
+completion streams, captures token usage, and measures first-token latency
+and generation speed. The other providers and the native runtime continue
+to use the same validated decision contract. The [vLLM walkthrough](vllm.md)
+contains the pinned Docker command, model configuration, and measurements.
+
+```bash
+curl -fsS http://127.0.0.1:8001/v1/models
+AI_OPS_MODEL_TIMEOUT_SECONDS=60 uv run python -m ai_ops.evaluation.cli \
+  --provider vllm --case checkout-correlated-release --case recovered-before-investigation
+uv run pytest -q tests/unit/test_vllm_provider.py
+```
+
+**144. Why measure first-token latency separately?**
+
+It measures how long the client waits for the response to begin. Generation
+speed estimates how quickly tokens arrive afterwards. Neither measurement
+tells us by itself whether the model chose the right tool.
+
+**145. How did the local model perform?**
+
+The ARM64 CPU server with Qwen2.5 0.5B resolved healthy payments and the
+later run took 5.19 seconds. It made two valid read decisions on checkout,
+then produced an invalid decision. Policy and validation stopped the run
+before a write. The mock matched both expected outcomes.
+
+**146. What can we infer about other hardware and cloud models?**
+
+The experiment measured CPU and RAM on this laptop. It gives no GPU memory
+or cloud latency comparison. The same fixture IDs and recorded decisions
+can be used to compare additional providers. Milestone 21 adds an optional
+Go edge component.
+
+## Milestone 21 — Optional Go gateway
+
+[`gateway/main.go`](../gateway/main.go) implements a bounded reverse proxy on
+loopback. It forwards bearer credentials and trace context to FastAPI, sets a
+request ID, and limits concurrent requests, body size, and requests per peer.
+[`gateway/main_test.go`](../gateway/main_test.go) checks the forwarding
+contract and limits. [The gateway walkthrough](gateway.md) lists configuration.
+
+```bash
+docker compose up -d --build --wait
+go -C gateway test -race ./...
+go -C gateway vet ./...
+go -C gateway run .
+```
+
+In another terminal:
+
+```bash
+curl -i http://127.0.0.1:8080/_gateway/health
+uv run python scripts/demo_run.py --base-url http://127.0.0.1:8080 \
+  --provider mock --service payment-service --background
+```
+
+**147. Where do authentication and policy run?**
+
+The gateway forwards the bearer token. FastAPI checks credentials and
+decides the caller's role. The native engine still validates approval and
+tool authority using its saved records.
+
+**148. What does Go add to this project?**
+
+A small service handles HTTP forwarding and protects the Python process from
+oversized requests and bursts, while Python keeps the agent and operational
+logic. The gateway is optional for local use. Its local rate limit uses the
+connection peer and applies independently per instance.
+
+**149. What did verification cover?**
+
+The Go race tests and vet checks passed. A live demo through the gateway
+queued a payment investigation and followed it through resolution. The API
+returned a trace ID through the proxy. The full PostgreSQL-enabled Python
+suite passed 307 tests, and Alembic reported schema `0010` with no drift. The next optional
+chapter in the plan is multi-tenancy.
+
 ## Further project references
 
 - [Runtime behavior](runtime.md)
 - [Failure and recovery boundaries](failure-model.md)
+- [Background worker](worker.md)
+- [Observability](observability.md)
+- [Evaluation](evaluation.md)
+- [Incident simulator](simulator.md)
+- [Security](security.md)
+- [Performance](performance.md)
+- [Fault injection](fault-injection.md)
+- [LangGraph comparison](langgraph-comparison.md)
+- [Model routing](model-routing.md)
+- [vLLM](vllm.md)
+- [Go gateway](gateway.md)
 - [Tool contracts and simulator](tools.md)
 - [Database design and query investigation](database.md)
 - [Additional demonstration commands](demo.md)

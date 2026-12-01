@@ -38,10 +38,27 @@ class IncidentSnapshot(BaseModel):
     started_at: datetime
 
 
+class RootCause(StrEnum):
+    HEALTHY = "healthy"
+    BAD_DEPLOYMENT = "bad_deployment"
+    CAPACITY = "capacity"
+    DEPENDENCY_OUTAGE = "dependency_outage"
+    CONFIGURATION = "configuration"
+    DATABASE_SATURATION = "database_saturation"
+    MEMORY_LEAK = "memory_leak"
+    FEATURE_FLAG = "feature_flag"
+    WORKER_BACKLOG = "worker_backlog"
+    RATE_LIMIT = "rate_limit"
+    UNKNOWN = "unknown"
+
+
 class AgentDecision(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     decision_type: Literal["CALL_TOOL", "ESCALATE"]
+    root_cause: RootCause | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     reason: str = Field(min_length=1, max_length=2000)
     tool_name: str | None = None
     tool_arguments: dict[str, object] | None = None

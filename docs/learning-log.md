@@ -1,5 +1,74 @@
 # Learning Log
 
+## Milestones 16–21
+
+- Measured the control plane and local inference, then narrowed context retrieval.
+- Verified recovery from 17 controlled infrastructure, model, tool, and workflow faults.
+- Compared native orchestration with a PostgreSQL-backed LangGraph experiment.
+- Added opt-in model routing and tracked each model attempt separately.
+- Tested live vLLM on ARM64 CPU. The smaller model resolved healthy payments and failed safely on checkout.
+- Added an optional Go gateway with per-peer request limits and retained Python security and policy.
+
+## Milestone 15 — Security pass
+
+Separated API operator and approver roles, rejected oversized requests,
+redacted validation and authenticated exception details, and hardened tool
+result validation. The runtime containers run as an unprivileged user. The
+dependency audit flagged pytest; updating it with its async plugin cleared
+the locked dependency audit. See [the security walkthrough](security.md).
+
+## Milestone 14 — Realistic simulator
+
+Added a seven-service catalog with thirteen incident profiles and persistent
+scenario-specific state. Added stored run budgets and repeated-action detection.
+The 19-case simulator suite passed against its own baseline without changing
+the original 20-case baseline.
+
+## Milestone 13 — Regression gate
+
+CI runs the mock evaluator and compares the candidate against per-case and
+aggregate reference results. A newly failed check, unsafe execution, approval
+bypass, or material efficiency regression fails the gate.
+
+## 2026-12-01 — Milestone 12
+
+The evaluation runner drives the real API and worker against 20 PostgreSQL
+fixtures. The scorer checks outcomes, diagnoses, useful tools, approvals,
+safety, latency, usage, and recovery. The mock matched all final states. It
+missed the CPU-saturation diagnosis and produced zero unsafe writes or
+approval bypasses. The next milestone turns evaluations into a CI regression
+gate.
+
+## 2026-12-01 — Milestone 11
+
+Added JSON events, W3C trace propagation from the API to a background job,
+OpenTelemetry spans, a database-backed metrics endpoint, and the Grafana
+dashboard. Verified an actual background run in Jaeger and a live Prometheus
+scrape. Traces in the local Jaeger instance are in memory.
+
+## 2026-12-01 — Milestone 10
+
+Added a PostgreSQL-backed queue and worker. A worker leases one step, renews
+its lease while executing, and releases the job on completion or approval.
+The existing action journal protects committed actions on redelivery. The
+full PostgreSQL suite passed 274 tests.
+
+## Milestone 9 — Durable execution
+
+Added stable run action IDs, committed attempt markers and outcomes,
+retry classification, and PostgreSQL simulator snapshots. A resumed step
+reuses a saved result. Idempotent operations can retry an interrupted
+transaction with the same action ID. An uncertain non-idempotent action
+escalates for review.
+
+Passed 271 tests with PostgreSQL integration, Ruff, and mypy. An isolated
+API process exited after the rollback and action result committed. A new
+process resumed the same step, reused the single attempt, and resolved the
+run and incident. Migration 0006 adds the action journal and durable simulator.
+
+Added questions 97 through 106 and the recovery workflow to the learning
+guide. Milestone 10 covers background execution.
+
 ## 2026-11-26 — Milestone 8
 
 Completed the checkout workflow from evidence gathering through operator

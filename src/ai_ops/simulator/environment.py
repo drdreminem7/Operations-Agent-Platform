@@ -1,10 +1,38 @@
 from datetime import UTC, datetime
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_ops.tools.base import ToolErrorCode, ToolExecutionError
+
+
+class MetricSample(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    observed_at: datetime
+    cpu_percent: float = Field(ge=0, le=100)
+    memory_percent: float = Field(ge=0, le=100)
+    connection_pool_percent: float = Field(default=30, ge=0, le=100)
+    queued_jobs: int = Field(default=0, ge=0)
+    rate_limited_requests: int = Field(default=0, ge=0)
+    config_errors: int = Field(default=0, ge=0)
+    flag_errors: int = Field(default=0, ge=0)
+
+
+class DependencyHealth(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    service_name: str
+    error_rate: float = Field(ge=0, le=1)
+
+
+class HealthTelemetry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    metrics: tuple[MetricSample, ...]
+    dependencies: tuple[DependencyHealth, ...] = ()
 
 
 class ServiceHealth(BaseModel):
@@ -19,6 +47,9 @@ class ServiceHealth(BaseModel):
     cpu_percent: float = Field(ge=0, le=100)
     memory_percent: float = Field(ge=0, le=100)
     observed_at: datetime
+    telemetry: HealthTelemetry | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class LogEntry(BaseModel):
@@ -58,7 +89,7 @@ class SimulatorEnvironment:
         self._deployment_health = dict(deployment_health or {})
         self._instance_id = uuid4()
 
-    def get_service(self, service_name: str) -> ServiceSnapshot:
+    def _fixture(self, service_name: str) -> ServiceSnapshot:
         service = self._services.get(service_name)
         if service is None:
             raise ToolExecutionError(
@@ -67,16 +98,29 @@ class SimulatorEnvironment:
             )
         return service
 
-    def restart_service(self, service_name: str) -> int:
-        service = self.get_service(service_name)
-        count = service.restart_count + 1
-        self._services[service_name] = service.model_copy(
-            update={"restart_count": count, "revision": service.revision + 1}
-        )
-        return count
+    async def get_service(
+        self, service_name: str, session: AsyncSession | None = None
+    ) -> ServiceSnapshot:
+        return self._fixture(service_name)
 
-    def rollback_version(self, service_name: str, target_version: str) -> str:
-        service = self.get_service(service_name)
+    def _restarted(self, service: ServiceSnapshot) -> ServiceSnapshot:
+        return service.model_copy(
+            update={
+                "restart_count": service.restart_count + 1,
+                "revision": service.revision + 1,
+            }
+        )
+
+    async def restart_service(
+        self, service_name: str, session: AsyncSession | None = None
+    ) -> int:
+        updated = self._restarted(self._fixture(service_name))
+        self._services[service_name] = updated
+        return updated.restart_count
+
+    def _rollback_version(
+        self, service: ServiceSnapshot, target_version: str, generation: UUID
+    ) -> str:
         if not any(
             deployment.version == target_version and deployment.status == "superseded"
             for deployment in service.deployments
@@ -85,11 +129,33 @@ class SimulatorEnvironment:
                 ToolErrorCode.DEPLOYMENT_NOT_FOUND,
                 "Rollback target must be a superseded simulator deployment",
             )
-        return f"{self._instance_id}:{service.revision}"
+        return f"{generation}:{service.revision}"
 
-    def rollback_deployment(self, service_name: str, target_version: str) -> None:
-        self.rollback_version(service_name, target_version)
-        service = self.get_service(service_name)
+    async def rollback_version(
+        self,
+        service_name: str,
+        target_version: str,
+        session: AsyncSession | None = None,
+    ) -> str:
+        return self._rollback_version(
+            self._fixture(service_name), target_version, self._instance_id
+        )
+
+    def _rolled_back(
+        self,
+        service: ServiceSnapshot,
+        target_version: str,
+        generation: UUID,
+        expected_version: str | None,
+    ) -> ServiceSnapshot:
+        if (
+            expected_version is not None
+            and expected_version != f"{generation}:{service.revision}"
+        ):
+            raise ToolExecutionError(
+                ToolErrorCode.APPROVAL_STALE, "Simulator changed since approval"
+            )
+        self._rollback_version(service, target_version, generation)
         deployments = tuple(
             deployment.model_copy(
                 update={
@@ -101,12 +167,27 @@ class SimulatorEnvironment:
             for deployment in service.deployments
         )
         health = self._deployment_health.get(
-            (service_name, target_version), service.health
+            (service.health.service_name, target_version), service.health
         )
-        self._services[service_name] = service.model_copy(
+        return service.model_copy(
             update={
                 "deployments": deployments,
                 "health": health.model_copy(update={"observed_at": datetime.now(UTC)}),
                 "revision": service.revision + 1,
             }
+        )
+
+    async def rollback_deployment(
+        self,
+        service_name: str,
+        target_version: str,
+        session: AsyncSession | None = None,
+        *,
+        expected_version: str | None = None,
+    ) -> None:
+        self._services[service_name] = self._rolled_back(
+            self._fixture(service_name),
+            target_version,
+            self._instance_id,
+            expected_version,
         )

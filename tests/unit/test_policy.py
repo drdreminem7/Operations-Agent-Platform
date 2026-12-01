@@ -58,13 +58,13 @@ async def test_execution_rechecks_incident_scope() -> None:
 
 async def test_rollback_implementation_changes_only_target_service() -> None:
     environment = build_bad_deployment_environment()
-    other = environment.get_service("payment-service")
+    other = await environment.get_service("payment-service")
     result = await RollbackDeployment(environment).execute(
         RollbackInput(service_name="checkout-api", target_version="v41")
     )
     assert result.active_version == "v41"
     assert {
         item.version: item.status
-        for item in environment.get_service("checkout-api").deployments
+        for item in (await environment.get_service("checkout-api")).deployments
     } == {"v42": "superseded", "v41": "active"}
-    assert environment.get_service("payment-service") == other
+    assert await environment.get_service("payment-service") == other

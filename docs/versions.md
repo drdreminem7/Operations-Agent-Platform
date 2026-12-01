@@ -26,6 +26,10 @@ Ollama runs and interpret Milestone 6 policy outcomes from the Milestone 6 app.
 Milestone 7 upgrades the same database to revision `0005`. Use the v0.1.0
 release to read and resume runs that wait for approval. A downgrade that
 removes that state is blocked while a waiting run exists.
+Milestone 9 upgrades the same database to revision `0006` and persists the
+simulator's state and run action results. Before upgrading, in-memory simulator
+changes exist only in the Milestone 8 process. The new tables start from the
+initial fixture on first use.
 
 ## Switch versions
 
@@ -45,12 +49,6 @@ local across branch switches.
 
 ## Backups
 
-A private workspace archive, including the pre-snapshot Git metadata and local
-configuration, and a verified PostgreSQL custom-format dump are stored at:
-
-```text
-/Users/harryalta/Desktop/Projects/OperationsAgentPlatform-backups/snapshot-2026-11-16-rkTsfF
-```
-
-The folder also holds a Git bundle containing the saved branches after the split.
-Backups containing local configuration and database contents should remain private.
+Keep the original workspace archive, Git bundle, and PostgreSQL dump in
+private storage. These backups contain local configuration and database
+contents.
