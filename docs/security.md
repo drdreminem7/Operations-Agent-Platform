@@ -1,25 +1,82 @@
-# Security model
+# Security pass
 
-This project controls simulated tools, not production infrastructure. Its
-security goal is to keep model output and incident evidence inside explicit
-application-owned boundaries. It is not an enterprise identity or multi-tenant
-system.
+The application is a personal, single-workspace incident simulator. Tools use
+application-owned PostgreSQL simulator data. Run it on localhost for demos.
+Use separate credentials and an HTTPS reverse proxy for any remote
+deployment.
 
-| Threat | Boundary and current mitigation | Residual risk |
-|---|---|---|
-| Unauthorized incident/run access | Set `API_ACCESS_KEY` and send `X-API-Key`; the API checks it on `/incidents`, `/runs`, and `/metrics`. | Key is optional for local development, shared by all callers, and has no per-user audit identity or rate limit. |
-| Unauthorized approval | `/approvals` requires `APPROVAL_API_KEY` and an operator label. Approval is bound to a run, action, and argument hash; replay and expiry are checked in PostgreSQL. | The operator label is not authenticated identity; stolen shared keys can be reused until rotated. |
-| Prompt injection in incidents or logs | Incident/log text is data supplied to a constrained provider. The application validates named tool requests and actions, checks policy, and rejects rollback without corroborating service evidence. | A live model may still make poor decisions; the 20-case deterministic suite does not prove prompt-injection resistance. |
-| Tool privilege escalation | Tool metadata and policy rules are server-owned; unknown tools are denied; the executor checks granted permissions and validates inputs and outputs. | Simulator results do not prove real external systems have equivalent authorization. |
-| Unbounded input and resource use | Incident descriptions are limited to 4,000 characters; other incident fields have length limits. Provider calls and tools have timeouts; worker retries are bounded. | No request-body byte limit, per-client quota, or distributed rate limiter is installed. |
-| Approval tampering or duplicate side effects | Canonical action hashes, row locks, single-use decisions, execution intent, and fail-closed uncertain states protect the simulated workflow. | A remote system would need its own idempotency key and reconciliation procedure. |
-| Sensitive telemetry | Application-owned logs and spans use allowlisted fields and omit prompts, raw tool arguments, request headers, and API keys. | Third-party logs and collector access require separate configuration and review. |
-| SQL injection and dependency compromise | SQLAlchemy uses bound parameters for application queries; CI installs from `uv.lock`, runs tests, lint, type checks, and evaluation. | Locking dependencies is not a vulnerability scan; dependency update and image scanning policy remain to be added. |
+## Access and tool boundary
 
-For local use, leave `API_ACCESS_KEY` blank and bind Uvicorn to localhost. If
-you expose the API, set distinct random values for `API_ACCESS_KEY` and
-`APPROVAL_API_KEY`, use TLS and a network access control in front of it, and
-protect the metrics endpoint. The current shared-key scheme is not sufficient
-for public deployment or tenant isolation. `/health`, `/ready`, API docs, and
-the OpenAPI schema remain public to anyone who can reach the process; network
-policy must account for them.
+| Threat | Control |
+| --- | --- |
+| Unauthorized API access | With bearer authentication configured, every route except the minimal liveness and readiness probes requires a token, including metrics and OpenAPI. Staging and production require two distinct tokens before the API can start. |
+| Approval tampering or replay | Only the approver role can approve or deny. The engine checks both the saved request and pending action against the action hash. It also checks expiry and simulator revision and consumes a matching approval once. Run history records the deciding role. |
+| Tool privilege escalation | A model can propose a registered tool. The app validates its inputs, service scope, permission, and approval before execution. Administrator tools are forbidden. Low-risk writes remain disabled unless enabled by configuration. |
+| Forged tool result | The executor validates tool output against its schema and checks the service identity when present. Journal replay also checks the saved execution ID and tool name. Model responses cannot supply tool results or advance the run state. |
+| Excessive resource use | The API caps request bodies at 64 KiB by default, including streamed bodies, and bounds concurrent requests per process. The worker limits its slots. Persisted run budgets and per-tool and model timeouts limit individual investigations. |
+| Malicious incident content, logs, or model output | The provider gets incident input and observed evidence as labeled data. App policy and the state machine are authoritative. Validation failures expose error types and input locations without echoing incident content. |
+| Sensitive logs and model API key exposure | Model keys and API tokens use secret settings. Structured telemetry carries IDs and error codes. SQLAlchemy hides bound parameters in errors. Authenticated requests redact unexpected exception details and responses carry `Cache-Control: no-store`. |
+| SQL injection | Repository filters use parameter binding. Evaluation database identifiers are application-generated UUID names. |
+| Dependency compromise | CI installs from the checked-in lockfile, audits known advisories, pins actions to commit SHAs, and uses read-only repository permissions. API and worker run as an unprivileged user with Linux capabilities dropped in Compose. |
+
+## Trusted and untrusted inputs
+
+Trusted policy consists of the application state machine, tool registry,
+approval checks, and server-side configuration. The provider receives
+application instructions separately from the incident and evidence. Incident
+fields are user-supplied data. Logs, health, deployments, and model decisions
+are untrusted input even when they arrive in a valid JSON schema. The executor
+checks authorization independently of wording in those fields.
+
+The operator can create incidents, start and advance runs, and use permitted
+tools. The approver can inspect records and decide approval requests. Both
+roles can read run history. Credentials are shared per role, so audit history
+identifies the role. The API does not associate those credentials with an
+individual identity.
+
+## Enable the local demonstration
+
+Run from the repository root with Docker running. These generated tokens
+last for the current shell unless you save them separately.
+
+```bash
+export AI_OPS_OPERATOR_TOKEN="$(uv run python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export AI_OPS_APPROVER_TOKEN="$(uv run python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+docker compose up -d --build --wait
+curl -sS -o /dev/null -w '%{http_code}\n' http://localhost:8010/tools
+uv run python scripts/demo_run.py --provider mock --service payment-service --background
+```
+
+The unauthenticated tool request returns HTTP 401. The demo reads the
+operator token from its environment. To approve a checkout run, use the
+approver credential. Replace `APPROVAL_ID` with the pending approval ID.
+
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "$AI_OPS_APPROVER_TOKEN" |
+  curl -fsS --config - -X POST http://localhost:8010/approvals/APPROVAL_ID/approve
+```
+
+```bash
+uv audit --frozen --preview-features audit
+AI_OPS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/ai_ops \
+  uv run pytest -q tests/integration/test_api_security.py
+```
+
+## Scope and limitations
+
+Local mode still supports unauthenticated operation on loopback if both
+tokens are unset. Configure authentication on any Prometheus scraper when
+you enable API tokens. Use a protected secret source for deployed tokens
+and keys, and rotate credentials by replacing them and restarting the API.
+The project uses static role tokens and has no per-user identity, tenancy,
+or distributed rate limiting. The database and registered Python tool
+implementations are part of the trust boundary. A privileged database
+writer can change persisted state and recompute an unkeyed approval hash.
+
+Model prompts and tool evidence are available in authorized run history.
+Cloud providers receive the incident and evidence needed for model decisions.
+Keep real credentials and sensitive incident data out of the simulator.
+The local Compose observability UIs are bound to loopback and need separate
+protection if deployed remotely. The dependency audit covers known
+Python-package advisories. Image and OS vulnerability scanning are outside
+this setup. [uv audit reference](https://docs.astral.sh/uv/reference/cli/#uv-audit)

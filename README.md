@@ -1,129 +1,200 @@
-# Operations Agent Platform
+# Production AI Operations Agent Platform
 
-An incident-response API with persisted agent runs, bounded tools, human
-approval, and an auditable execution history. The platform investigates a
-simulated service environment; it does not connect to production monitoring or
-deployment systems.
+A stateful AI operations platform for investigating and responding to simulated
+software incidents. The project is designed to demonstrate safe tool use,
+durable workflows, human approval for risky actions, evaluation, and production
+engineering practices.
 
-The default decision provider is deterministic, so the full workflow runs
-without a model API key. Gemini, routed Gemini, and vLLM-compatible providers
-can be selected through configuration. In every mode, the application—not the
-provider—owns tool permissions, state transitions, approvals, and execution.
+Release `v0.1.0` supports an end-to-end checkout investigation. An operator
+reviews a proposed simulator rollback, then the run verifies recovery and
+resolves the incident. The decision provider can be mock, OpenAI, or local Ollama for that release.
 
-## Features
+The current implementation extends that release through Milestone 21 with
+background work, evaluation, fault recovery, configurable model routing,
+self-hosted vLLM, and an optional Go gateway.
+[Project walkthrough](docs/project-explanation-guide.md)
 
-- Incident CRUD backed by PostgreSQL and Alembic migrations.
-- Manual and background agent runs with durable steps, job leases, and recovery
-  rules for interrupted work.
-- Typed, time-bounded tools for simulated health, logs, deployments, restart,
-  and rollback.
-- Approval records bound to the exact run, tool, and arguments before a
-  simulated write can execute.
-- Independent post-action verification; uncertain writes are not retried
-  automatically.
-- Structured logs, Prometheus metrics, OpenTelemetry traces, and a 20-scenario
-  evaluation gate in CI.
+## V0 requirements
 
-## Run with Docker Compose
+The first complete workflow will let an operator create an incident, start an
+agent run, gather simulated evidence through tools, select a next action, pause
+for approval before a dangerous action, execute an approved action, verify its
+effect, and inspect the complete history afterward.
 
-Requires Docker Desktop or Docker Engine with Compose. From the repository
-root, create `.env` from `.env.example` if you do not already have one. Set a
-long random `APPROVAL_API_KEY` to use the approval endpoints; set
-`API_ACCESS_KEY` if you want the local API's incident, run, and metrics routes
-to require `X-API-Key`.
+The initial engineering guarantees are:
 
-```bash
-cp -n .env.example .env
-docker compose up --build -d
-docker compose ps
-curl -i http://127.0.0.1:8000/health
-curl -i http://127.0.0.1:8000/ready
+- deterministic behavior remains testable without a real model;
+- dangerous actions cannot execute without policy approval;
+- state transitions and tool calls are persisted and auditable;
+- model output is validated before it affects the workflow;
+- failures do not silently corrupt run state.
+
+## Current scope
+
+The engineering baseline provides:
+
+- a FastAPI application;
+- incident creation, retrieval, filtering, pagination, and partial updates;
+- discovery of three read tools and two simulator remediation tools;
+- deterministic policy outcomes, with high-risk actions held for approval;
+- persisted approval requests, operator decisions, and single-use execution checks;
+- post-rollback health verification and audited incident resolution;
+- persisted tool outcomes, bounded retries, and explicit review of uncertain executions;
+- deterministic service health, logs, and deployment evidence;
+- persistent tool execution results, including structured failures;
+- manual and worker-driven runs with saved decisions and ordered history;
+- PostgreSQL job leasing, heartbeat, retry, and approval wake-up;
+- JSON events, OpenTelemetry traces, Prometheus metrics, and a Grafana dashboard;
+- a 39-case evaluation harness across two gated suites for outcomes, safety, and recovery;
+- thirteen simulator profiles and persisted run budgets;
+- separate operator and approver credentials and bounded API requests;
+- deterministic tool selection, verification, escalation, and step budgets;
+- structured mock, cloud, and local decisions with model-call history and usage;
+- liveness and readiness endpoints;
+- PostgreSQL connectivity through async SQLAlchemy;
+- Alembic migration infrastructure;
+- validated environment-based configuration;
+- linting, type checking, tests, containers, and CI.
+
+## Investigation workflow
+
+```text
+incident
+  -> agent run
+  -> evidence gathering through typed tools
+  -> structured decision
+  -> policy decision
+  -> human approval when required
+  -> action execution
+  -> verification
+  -> resolution or escalation
 ```
 
-Compose starts PostgreSQL, applies migrations, then starts the API and worker.
-Open the [API documentation](http://127.0.0.1:8000/docs) for request and
-response schemas. Ports 8000 and 5433 must be available. The worker immediately
-processes any queued jobs already in the database; use the isolated smoke
-stack described in [deployment](docs/deployment.md) for a clean startup test.
+The application, not the language model, owns legal state transitions,
+authorization, approval requirements, and tool execution.
 
-Stop the stack with `docker compose down`. The named PostgreSQL volume remains;
-`down -v` would delete it.
+## Quick start
 
-## Run from Python
+Requirements:
 
-Requires Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and Docker for the
-local PostgreSQL container. Create `.env` first if needed, then:
+- Python 3.12
+- [uv](https://docs.astral.sh/uv/)
+- Docker with Docker Compose
 
-```bash
-uv sync --group experiment
-docker compose up -d postgres
-uv run alembic upgrade head
-uv run uvicorn app.main:app --app-dir src --reload --env-file .env
-```
-
-To process background jobs, start a worker in another terminal:
+Create the local environment:
 
 ```bash
-PYTHONPATH=src uv run --env-file .env python -m app.jobs.worker
+uv sync
 ```
 
-Do not start the Compose API and host-side Uvicorn on port 8000 at the same
-time. `/health` checks the process; `/ready` also checks PostgreSQL and returns
-503 when the database is unavailable.
+Local settings default to PostgreSQL on `localhost:55432`. Override them through
+environment variables or an optional `.env` file using the `AI_OPS_` prefix.
 
-## Using the API
+Run the API, worker, and PostgreSQL.
 
-Create an incident with `POST /incidents`. Start a manual run with
-`POST /incidents/{incident_id}/runs` or enqueue a background run with
-`POST /incidents/{incident_id}/runs/background`. Inspect a run at
-`GET /runs/{run_id}` and its history at `GET /runs/{run_id}/steps`.
-Manual runs advance through `POST /runs/{run_id}/step`; background runs advance
-through the worker. When a write requires review, use
-`GET /approvals/pending` and `POST /approvals/{approval_id}/approve` or `/deny`.
+```bash
+docker compose up --build -d --wait
+```
 
-Approval requests require `X-Approval-Key` and an `X-Operator-ID` audit label.
-The operator label is not authenticated identity. If `API_ACCESS_KEY` is set,
-send it as `X-API-Key` to incident, run, and metrics routes. See the
-[end-to-end walkthrough](docs/demo-v1.md),
-[background execution](docs/background-execution.md), and
-[security notes](docs/security.md) for the full behavior and limitations.
+The API is available at `http://localhost:8010`.
 
-## Providers and observability
+```bash
+curl http://localhost:8010/health
+curl http://localhost:8010/ready
+```
 
-`DECISION_PROVIDER` accepts `deterministic` (default), `gemini`, `routed`, or
-`vllm`. Gemini modes need `GEMINI_API_KEY`; routed mode also needs distinct
-`GEMINI_TRIAGE_MODEL` and `GEMINI_PLANNING_MODEL` values. vLLM mode needs a
-reachable `VLLM_BASE_URL` and `VLLM_MODEL`. Model URLs inside Compose must be
-reachable from the container network, not just from the host. The
-[routing](docs/model-routing.md) and [self-hosted model](docs/self-hosted-model.md)
-guides cover configuration and measured limits.
+Queue a healthy-service demo and run the evaluation suite.
 
-The API exposes `/metrics`; responses include `X-Trace-ID`. Application logs
-are structured JSON. An optional OTLP endpoint exports traces. See
-[observability](docs/observability.md) for metrics, dashboard setup, and trace
-propagation.
+```bash
+uv run python scripts/demo_run.py --provider mock --service payment-service --background
+uv run python -m ai_ops.evaluation.cli --output /tmp/ai-ops-eval.json
+```
 
-## Verify
+The [observability walkthrough](docs/observability.md) shows how to start
+Grafana, Prometheus, and Jaeger.
 
-With PostgreSQL running and migrations applied:
+Run the checks locally:
 
 ```bash
 uv run ruff check .
-uv run mypy
-uv run --group experiment pytest
-PYTHONPATH=src uv run python -m app.evaluation --baseline evals/baseline.json
+uv run ruff format --check .
+uv run mypy src tests scripts
+uv run pytest
 ```
 
-The evaluation runs against isolated simulated incidents and does not need
-PostgreSQL. CI also builds and starts a disposable Compose stack. See
-[evaluation](docs/evaluation.md), [performance](docs/performance.md), and the
-[failure model](docs/failure-model.md) for methods and known gaps.
+To include the PostgreSQL integration suite against the local Compose server:
 
-## Scope
+```bash
+AI_OPS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/ai_ops uv run pytest
+```
 
-All health, log, deployment, restart, and rollback tools operate on a local
-simulator. The API and approval controls use shared keys rather than per-user
-identity, and the evaluation dataset contains synthetic cases. This repository
-is suitable for local experimentation, not unattended control of production
-infrastructure. Live model quality and self-hosted serving performance require
-separate validation before operational use.
+The test database user needs CREATEDB permission. Each integration test creates
+and removes its own temporary database. CI runs this suite automatically.
+
+## Incident API
+
+Explore the endpoints at `http://localhost:8010/docs`.
+
+```bash
+curl -i http://localhost:8010/incidents \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Checkout latency increased","service":"checkout-api","severity":"SEV2","description":"p95 latency increased after deployment","started_at":"2026-11-12T08:00:00Z"}'
+```
+
+Creation returns HTTP 201 and a Location header. Retrieve or update the incident
+using the returned UUID:
+
+```text
+GET   /incidents/{id}
+PATCH /incidents/{id}       body: {"status":"INVESTIGATING"}
+GET   /incidents?service=checkout-api&status=OPEN&limit=20&offset=0
+```
+
+Missing incidents return 404. Invalid inputs return 422. UUIDs and audit timestamps
+are server-managed; `started_at` must include a timezone. PATCH accepts only
+supplied, non-null fields and must contain at least one field.
+
+Seed 50 repeatable sample incidents and inspect a real database query plan:
+
+```bash
+uv run python scripts/seed_incidents.py --explain
+```
+
+## Documentation
+
+- [Project explanation, workflows, and learning questions](docs/project-explanation-guide.md)
+- [Saved milestone versions](docs/versions.md)
+- [Architecture](docs/architecture.md)
+- [Database and transactions](docs/database.md)
+- [Tool system and simulator](docs/tools.md)
+- [Start, demonstrate, and verify the project](docs/demo.md)
+- [Deterministic runtime](docs/runtime.md)
+- [Model providers and cloud setup](docs/models.md)
+- [Policy engine and simulator writes](docs/policy.md)
+- [Human approvals and walkthrough](docs/approvals.md)
+- [Recorded v0.1.0 checkout demo](docs/demo-v0.1.0.md)
+- [Failure and recovery model](docs/failure-model.md)
+- [Background worker](docs/worker.md)
+- [Observability](docs/observability.md)
+- [Evaluation framework and mock baselines](docs/evaluation.md)
+- [Incident simulator and run limits](docs/simulator.md)
+- [Security and authentication](docs/security.md)
+- [Performance baseline](docs/performance.md)
+- [Fault injection suite](docs/fault-injection.md)
+- [LangGraph comparison](docs/langgraph-comparison.md)
+- [Model routing](docs/model-routing.md)
+- [Self-hosted vLLM](docs/vllm.md)
+- [Go gateway](docs/gateway.md)
+- [Tool contract decision](docs/adr/0003-tool-contract.md)
+- [Runtime decision](docs/adr/0004-deterministic-runtime.md)
+- [Model provider decision](docs/adr/0005-model-provider.md)
+- [Initial scope decision](docs/adr/0001-initial-scope.md)
+- [Learning log](docs/learning-log.md)
+- [Full engineering plan](production-ai-operations-agent-platform-plan.md)
+
+## Explicit V0 non-goals
+
+V0 does not include real infrastructure access, autonomous shell execution,
+multiple agents, distributed execution, Kubernetes, LangGraph, Redis, a vector
+database, or long-term memory.
+

@@ -1,0 +1,20 @@
+[project]
+name = "ai-ops-langgraph-experiment"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "ai-ops-agent",
+    "langgraph>=1.0,<2",
+    "langgraph-checkpoint-postgres>=3.0,<4",
+    "psycopg[binary]>=3.2,<4",
+]
+
+[tool.uv.sources]
+ai-ops-agent = {path = "../..", editable = true}
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]

@@ -1,39 +1,91 @@
-# Local performance baseline
+# Performance baseline
 
-Run the read-only benchmark from the repository root:
+Run the benchmark from the repository root with the local PostgreSQL service
+running. The script creates and removes a temporary database. It records
+machine metadata, concurrency, percentile latencies, throughput, Python
+CPU and peak memory, and PostgreSQL activity counters.
 
 ```bash
-LOG_LEVEL=ERROR PYTHONPATH=src uv run python -m app.benchmarks.control_plane --iterations 100 --with-database
+docker compose up -d --wait db
+uv run python scripts/benchmark.py --samples 240 --runs 24 --output /tmp/ai-ops-performance.json
+uv run python scripts/benchmark.py --context-only --samples 1200 --concurrency 1
+uv run python scripts/benchmark.py --samples 24 --runs 4 --ollama-runs 4
 ```
 
-Without `--with-database`, the script measures only `/health` and a complete
-in-memory deterministic escalation. The database mode adds a pooled `SELECT 1`
-and `/ready`. It creates no incidents or jobs. Each operation runs serially,
-with up to ten warmups; p50/p95/p99 use nearest rank. The JSON output records
-the platform, Python version, CPU count, sample size, wall/process CPU time,
-and peak process RSS. HTTP requests use FastAPI's in-process `TestClient`, not
-a network load generator.
+The measured host was a MacBookPro18,3 with macOS 14.8.5, arm64, ten logical
+CPUs, and 16 GiB RAM. PostgreSQL 17.12 ran in Docker Desktop. FastAPI was
+measured through an in-process ASGI client. That includes middleware and
+routing and excludes an HTTP socket or reverse proxy. Background tests
+used the real database queue and worker. The mock fixture used
+`payment-service` for repeated healthy runs and `checkout-api` for
+a single approval and rollback. The harness warms up each timed operation.
 
-On 2026-10-04, a 100-iteration run on macOS 14.8.5, arm64, Python 3.12.10,
-10 logical CPUs, and local PostgreSQL produced:
+## Control plane
 
-| Operation | p50 | p95 | p99 | Serial operations/s |
-|---|---:|---:|---:|---:|
-| `GET /health` | 1.33 ms | 1.58 ms | 1.76 ms | 732 |
-| In-memory agent escalation | 0.28 ms | 0.37 ms | 0.42 ms | 3,354 |
-| Pooled database `SELECT 1` | 0.64 ms | 0.92 ms | 0.95 ms | 1,470 |
-| `GET /ready` | 1.96 ms | 2.15 ms | 2.20 ms | 502 |
+These are the post-change results with two concurrent requests or worker
+slots. Each control-plane row uses 240 samples, plus a warmup.
 
-The entire benchmark process used 0.32 CPU seconds over 0.54 wall seconds and
-reached 104 MB peak RSS. These are single-machine, concurrency-one measurements
-after warmup, not service capacity or a production latency SLO. The agent
-measurement excludes a model call, worker lease/DB persistence, and human
-approval wait. The `/ready` measurement includes the local database query;
-its roughly 0.6 ms higher median than `/health` is consistent with that extra
-work, but this sample does not establish a bottleneck or justify an
-optimization. No before/after optimization experiment has been claimed.
+| Operation | p50 ms | p95 ms | p99 ms | Operations/s |
+| --- | ---: | ---: | ---: | ---: |
+| `GET /tools` | 4.85 | 5.78 | 8.92 | 401 |
+| PostgreSQL `SELECT 1` through the pool | 2.54 | 3.90 | 13.82 | 680 |
+| HTTP advance from NEW to TRIAGE | 7.26 | 9.17 | 11.08 | 270 |
+| In-memory registry and executor health call | 0.023 | 0.026 | 0.033 | 42,268 |
+| Background mock healthy run, 24 runs | 176.27 | 201.64 | 213.60 | 11.34 |
 
-Before making performance changes, repeat the baseline under a stable machine
-load, measure concurrent workers and real model calls separately, and profile
-the slow path. Record the hypothesis, single change, before/after result, and
-trade-off rather than treating this one local run as universal.
+Python used 4.21 CPU seconds and peaked at 84.8 MiB RSS over the full mock
+benchmark. PostgreSQL's snapshot showed 1,165 additional commits, 2,683
+rollbacks, 34,009 shared buffer hits, 20 block reads, and about 1.27 MiB of
+database growth. Read-only SQLAlchemy sessions account for many rollbacks
+as their transactions close. The snapshots sample completed activity and
+can lag the latest writes. They do not measure server CPU saturation.
+
+## End-to-end AI and approval time
+
+The checkout run took about 591 ms after creation. Its active work was
+354 ms, and the approval window including the scripted 200 ms delay and
+the approve request was 237 ms. A human-operated approval would introduce
+a different wait.
+
+Local Ollama with `qwen3:4b` resolved four measured healthy runs with one
+worker slot. Warm end-to-end p50 was 2.18 s, p95 and p99 were 2.25 s, and
+throughput was 0.46 runs/s. The four samples are too few to characterize
+a latency tail. Recorded Ollama model calls, including the first cold
+call, had a 1.93 s median and a 10.58 s maximum. Persisted tool executions
+in that benchmark had a 2.48 ms median and a 7.92 ms maximum. Model runtime
+dominated that particular workload. The benchmark makes no cloud calls.
+
+## Experiment — Context reconstruction
+
+- **Before.** Each planning or verification context query fetched and
+  materialized every ordered history row, then discarded transitions that
+  did not carry tool evidence. The test run had 90 history rows and 11
+  evidence records.
+- **Hypothesis.** Filtering the evidence in SQL and projecting its JSON
+  payload should reduce row materialization and Python work.
+- **Change.** `RunRepository.context()` selects only the evidence-bearing
+  payloads in sequence order. The history endpoint still loads the complete
+  timeline.
+- **After.** PostgreSQL returned 11 rows for a context read instead of 90.
+  Both versions reconstructed the same 11 ordered evidence records. A separate
+  `cProfile` run with 400 measured reads recorded 36,181 SQLAlchemy ORM row
+  materializations before the change and one after it. The remaining row is
+  the benchmark's initial run lookup.
+
+| Targeted context benchmark, 1,200 reads and concurrency 1 | Before | After |
+| --- | ---: | ---: |
+| p50 | 3.76 ms | 4.07 ms |
+| p95 | 7.00 ms | 6.98 ms |
+| p99 | 10.26 ms | 8.83 ms |
+| Throughput | 226 reads/s | 231 reads/s |
+| Python CPU | 2.27 s | 2.07 s |
+
+**Interpretation.** The narrower read lowered tracked Python CPU and moved
+fewer rows. The median rose in this sample, the p95 was flat, and the
+full mock worker throughput remained about 11.3 runs/s. The data supports
+keeping the simpler query. It does not show a reliable overall speedup.
+
+**Tradeoff.** The repository's context query must stay aligned with the
+step types that carry tool evidence. The full history query still serves
+audit and client views. This synthetic history represents a long run.
+Short runs with few transitions have less work to save.

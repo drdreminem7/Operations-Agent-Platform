@@ -1,76 +1,66 @@
 name: CI
 
 on:
-    push:
-    pull_request:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
-    quality:
-        runs-on: ubuntu-latest
-
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
         env:
-            DATABASE_URL: postgresql+psycopg://operations:operations@localhost:5433/operations
-
-        services:
-            postgres:
-                image: postgres:17-alpine
-                env:
-                    POSTGRES_DB: operations
-                    POSTGRES_USER: operations
-                    POSTGRES_PASSWORD: operations
-                ports:
-                    - "5433:5432"
-                options: >-
-                    --health-cmd "pg_isready -U operations -d operations"
-                    --health-interval 10s
-                    --health-timeout 5s
-                    --health-retries 5
-
-        steps:
-            - name: Check out repository
-              uses: actions/checkout@v4
-
-            - name: Set up Python
-              uses: actions/setup-python@v5
-              with:
-                  python-version: "3.12"
-
-            - name: Set up uv
-              uses: astral-sh/setup-uv@v6
-              with:
-                  enable-cache: true
-
-            - name: Install locked dependencies
-              run: uv sync --locked --group experiment
-
-            - name: Lint
-              run: uv run ruff check .
-
-            - name: Type check
-              run: uv run mypy
-
-            - name: Apply database migrations
-              run: uv run alembic upgrade head
-
-            - name: Run tests
-              run: uv run --group experiment pytest
-
-            - name: Evaluate agent regression
-              run: PYTHONPATH=src uv run python -m app.evaluation --baseline evals/baseline.json > evaluation-report.json
-
-            - name: Smoke test isolated runtime stack
-              run: |
-                  docker compose -p oap-ci-smoke -f compose.smoke.yml up --build -d --wait
-                  docker compose -p oap-ci-smoke -f compose.smoke.yml exec -T api python -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8000/ready').status == 200"
-
-            - name: Remove isolated smoke stack
-              if: always()
-              run: docker compose -p oap-ci-smoke -f compose.smoke.yml down -v
-
-            - name: Upload evaluation report
-              if: always()
-              uses: actions/upload-artifact@v4
-              with:
-                  name: evaluation-report
-                  path: evaluation-report.json
-                  if-no-files-found: ignore
+          POSTGRES_DB: ai_ops_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ai_ops_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      AI_OPS_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/ai_ops_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          version: "0.11.7"
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked --all-groups
+      - name: Audit locked dependencies
+        run: uv audit --frozen --preview-features audit
+      - name: Lint
+        run: uv run ruff check .
+      - name: Check formatting
+        run: uv run ruff format --check .
+      - name: Type check
+        run: uv run mypy src tests scripts
+      - name: Test
+        run: uv run pytest
+      - name: Evaluate mock agent
+        run: uv run python -m ai_ops.evaluation.cli --database-url "$AI_OPS_TEST_DATABASE_URL" --output candidate.json
+      - name: Compare evaluations
+        run: |
+          status=0
+          uv run python -m ai_ops.evaluation.compare evals/baseline.json candidate.json --output comparison.md || status=$?
+          if test -f comparison.md; then cat comparison.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"
+      - name: Evaluate simulator scenarios
+        run: uv run python -m ai_ops.evaluation.cli --database-url "$AI_OPS_TEST_DATABASE_URL" --cases evals/simulator-cases.json --output simulator-candidate.json
+      - name: Compare simulator evaluations
+        run: |
+          status=0
+          uv run python -m ai_ops.evaluation.compare evals/simulator-baseline.json simulator-candidate.json --output simulator-comparison.md || status=$?
+          if test -f simulator-comparison.md; then cat simulator-comparison.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"

@@ -1,58 +1,81 @@
+x-app-environment: &app_environment
+  AI_OPS_ENVIRONMENT: local
+  AI_OPS_DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/ai_ops
+  AI_OPS_MODEL_ROUTING: ${AI_OPS_MODEL_ROUTING:-}
+  AI_OPS_MODEL_PROVIDER: ${AI_OPS_MODEL_PROVIDER:-mock}
+  AI_OPS_MODEL_NAME: ${AI_OPS_MODEL_NAME:-gpt-6-luna}
+  AI_OPS_MODEL_REASONING_EFFORT: ${AI_OPS_MODEL_REASONING_EFFORT:-low}
+  AI_OPS_MODEL_TIMEOUT_SECONDS: ${AI_OPS_MODEL_TIMEOUT_SECONDS:-30}
+  AI_OPS_MODEL_MAX_OUTPUT_TOKENS: ${AI_OPS_MODEL_MAX_OUTPUT_TOKENS:-2048}
+  AI_OPS_OPENAI_API_KEY: ${AI_OPS_OPENAI_API_KEY:-}
+  AI_OPS_OLLAMA_BASE_URL: ${AI_OPS_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+  AI_OPS_VLLM_BASE_URL: ${AI_OPS_VLLM_BASE_URL:-http://host.docker.internal:8001}
+  AI_OPS_VLLM_MODEL: ${AI_OPS_VLLM_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}
+  AI_OPS_VLLM_API_KEY: ${AI_OPS_VLLM_API_KEY:-}
+  AI_OPS_OLLAMA_MODEL: ${AI_OPS_OLLAMA_MODEL:-qwen3:4b}
+  AI_OPS_RUN_BUDGET: ${AI_OPS_RUN_BUDGET:-}
+  AI_OPS_SIMULATOR_SCENARIO: ${AI_OPS_SIMULATOR_SCENARIO:-bad-deployment}
+  AI_OPS_ALLOW_LOW_RISK_WRITES: ${AI_OPS_ALLOW_LOW_RISK_WRITES:-false}
+
 services:
-    postgres:
+    db:
         image: postgres:17-alpine
         environment:
-            POSTGRES_DB: operations
-            POSTGRES_USER: operations
-            POSTGRES_PASSWORD: operations
+            POSTGRES_DB: ai_ops
+            POSTGRES_USER: postgres
+            POSTGRES_PASSWORD: postgres
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U postgres -d ai_ops"]
+            interval: 2s
+            timeout: 3s
+            retries: 15
         ports:
-            - "127.0.0.1:5433:5432"
+            - "127.0.0.1:55432:5432"
         volumes:
             - postgres_data:/var/lib/postgresql/data
-        healthcheck:
-            test: ["CMD-SHELL", "pg_isready -U operations -d operations"]
-            interval: 5s
-            timeout: 5s
-            retries: 10
-
-    migrate:
-        build: .
-        command: ["alembic", "upgrade", "head"]
-        environment:
-            DATABASE_URL: postgresql+psycopg://operations:operations@postgres:5432/operations
-        depends_on:
-            postgres:
-                condition: service_healthy
 
     api:
         build: .
-        env_file: .env
         environment:
-            DATABASE_URL: postgresql+psycopg://operations:operations@postgres:5432/operations
-        ports:
-            - "127.0.0.1:8000:8000"
+            <<: *app_environment
+            AI_OPS_OPERATOR_TOKEN: ${AI_OPS_OPERATOR_TOKEN:-}
+            AI_OPS_APPROVER_TOKEN: ${AI_OPS_APPROVER_TOKEN:-}
+            AI_OPS_MAX_REQUEST_BYTES: ${AI_OPS_MAX_REQUEST_BYTES:-65536}
+            AI_OPS_MAX_API_CONCURRENCY: ${AI_OPS_MAX_API_CONCURRENCY:-16}
+        cap_drop: [ALL]
+        security_opt: ["no-new-privileges:true"]
         depends_on:
-            migrate:
-                condition: service_completed_successfully
+            db:
+                condition: service_healthy
+        command:
+            - /bin/sh
+            - -c
+            - uv run --no-sync alembic upgrade head && uv run --no-sync uvicorn ai_ops.api.app:app --host 0.0.0.0 --port 8000 --no-access-log
         healthcheck:
             test:
                 - CMD
                 - python
                 - -c
-                - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)
-            interval: 10s
-            timeout: 5s
-            retries: 5
+                - import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')
+            interval: 5s
+            timeout: 3s
+            retries: 10
+        ports:
+            - "127.0.0.1:${AI_OPS_API_PORT:-8010}:8000"
 
     worker:
         build: .
-        command: ["python", "-m", "app.jobs.worker"]
-        env_file: .env
+        cap_drop: [ALL]
+        security_opt: ["no-new-privileges:true"]
         environment:
-            DATABASE_URL: postgresql+psycopg://operations:operations@postgres:5432/operations
+            <<: *app_environment
+            AI_OPS_WORKER_CONCURRENCY: ${AI_OPS_WORKER_CONCURRENCY:-2}
         depends_on:
-            migrate:
-                condition: service_completed_successfully
+            api:
+                condition: service_healthy
+        command: ["uv", "run", "--no-sync", "python", "-m", "ai_ops.worker"]
+        stop_grace_period: 135s
 
 volumes:
     postgres_data:
+        name: operationsagentplatform_postgres_data

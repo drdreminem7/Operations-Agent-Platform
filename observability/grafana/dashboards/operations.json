@@ -1,0 +1,276 @@
+{
+  "uid": "operations-agent",
+  "title": "Operations Agent",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Runs",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "operations-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ai_ops_runs_started_total",
+          "legendFormat": "Started"
+        },
+        {
+          "refId": "B",
+          "expr": "ai_ops_runs_completed_total",
+          "legendFormat": "Terminal"
+        },
+        {
+          "refId": "C",
+          "expr": "ai_ops_runs_failed_total",
+          "legendFormat": "Failed"
+        },
+        {
+          "refId": "D",
+          "expr": "ai_ops_runs_active",
+          "legendFormat": "Active"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Policy and approvals",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "operations-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ai_ops_policy_denials_total",
+          "legendFormat": "Policy denials"
+        },
+        {
+          "refId": "B",
+          "expr": "ai_ops_approvals_requested_total",
+          "legendFormat": "Approvals requested"
+        },
+        {
+          "refId": "C",
+          "expr": "ai_ops_approvals_denied_total",
+          "legendFormat": "Approvals denied"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Model and tool activity",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "operations-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ai_ops_model_calls_total",
+          "legendFormat": "Model calls"
+        },
+        {
+          "refId": "B",
+          "expr": "ai_ops_model_errors_total",
+          "legendFormat": "Model errors"
+        },
+        {
+          "refId": "C",
+          "expr": "ai_ops_tool_calls_total",
+          "legendFormat": "Tool calls"
+        },
+        {
+          "refId": "D",
+          "expr": "ai_ops_tool_errors_total",
+          "legendFormat": "Tool errors"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Model tokens",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "operations-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ai_ops_model_input_tokens_total",
+          "legendFormat": "Input"
+        },
+        {
+          "refId": "B",
+          "expr": "ai_ops_model_output_tokens_total",
+          "legendFormat": "Output"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Run duration",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "operations-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(ai_ops_run_duration_seconds_bucket[5m])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ai_ops_run_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(ai_ops_run_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Model duration",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "operations-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(ai_ops_model_duration_seconds_bucket[5m])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ai_ops_model_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(ai_ops_model_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Tool duration",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "operations-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(ai_ops_tool_duration_seconds_bucket[5m])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ai_ops_tool_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(ai_ops_tool_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99"
+        }
+      ]
+    }
+  ]
+}

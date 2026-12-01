@@ -1,55 +1,56 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
 [project]
-name = "operations-agent-platform"
+name = "ai-ops-agent"
 version = "0.1.0"
-description = "A stateful and auditable AI operations agent platform"
-requires-python = ">=3.12"
+description = "A production-style AI operations agent platform"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.14,<2",
+    "asyncpg>=0.30,<1",
     "fastapi>=0.115,<1",
-    "uvicorn[standard]>=0.34,<1",
-    "sqlalchemy>=2.0,<3",
-    "psycopg[binary]>=3.2,<4",
-    "alembic>=1.20.0",
-    "google-genai>=2.28.0",
-    "opentelemetry-api>=1.30,<2",
-    "opentelemetry-sdk>=1.30,<2",
-    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
-    "prometheus-client>=0.20,<1",
     "httpx>=0.28,<1",
+    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
+    "opentelemetry-sdk>=1.30,<2",
+    "prometheus-client>=0.21,<1",
+    "pydantic>=2.12,<3",
+    "pydantic-settings>=2.7,<3",
+    "sqlalchemy[asyncio]>=2.0.36,<3",
+    "uvicorn[standard]>=0.34,<1",
 ]
 
+[dependency-groups]
+dev = [
+    "mypy>=1.14,<2",
+    "pytest>=9.0.3,<10",
+    "pytest-asyncio>=1,<2",
+    "ruff>=0.9,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_ops"]
+
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+addopts = "-ra --strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-filterwarnings = ["ignore::DeprecationWarning"]
-markers = ["live: calls an external service"]
+markers = ["integration: requires a PostgreSQL server with CREATEDB privileges"]
 
 [tool.ruff]
+extend-exclude = [".uv-cache"]
 line-length = 88
 target-version = "py312"
 
 [tool.ruff.lint]
-select = [
-    "E",
-    "W",
-    "F",
-    "I",
-    "UP",
-    "B",
-]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
 
 [tool.mypy]
 python_version = "3.12"
-disallow_untyped_defs = true
-ignore_missing_imports = true
-files = ["src/app", "tests"]
+strict = true
+packages = ["ai_ops"]
+mypy_path = "src"
 
-[dependency-groups]
-dev = [
-    "httpx2>=2.13.0",
-    "mypy>=2.3.1",
-    "pytest>=8.3",
-    "ruff>=0.16.9",
-]
-experiment = [
-    "langgraph>=1.2.12",
-]
